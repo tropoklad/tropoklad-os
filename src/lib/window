@@ -7,6 +7,7 @@
 # window plain КОМАНДА… то же, но без прав: пароль команда спросит сама и только за то, что без него не прочитать
 # window read           всё, что агент сказал к этому часу; пусто, если разговора не было
 # window cancel МЕТКА  прервать только запрос пароля этого разговора
+# window auth-answer МЕТКА try|cancel — ответ на предупреждение до запуска pkexec
 # window said           просьба, сказанная голосом; отдаёт один раз
 # window answer да|нет
 # window terminal КОМАНДА… то же, что start, но в видимом терминале
@@ -44,6 +45,10 @@ password() {
     [[ $comm == '(pkexec)' && $state != Z && $parent == "$owner" ]] || return 1
     auth=$owner-$child
 }
+# Обычному человеку читаем только его счётчик. Ошибка проверки не должна мешать штатному polkit.
+auth_warning() {
+    timeout 1 /usr/bin/python3 -I /usr/lib/tropo/app/tropo/faillock.py "$@" 2>/dev/null
+}
 case ${1:-} in
 screen)
     # После перезапуска Plasma берём последний номер картинки с отдельного стола Тропо.
@@ -79,7 +84,7 @@ preview|start|plain)
     exec 9>"$dir/lock" || exit 2
     flock -n 9 || { rm -f "${dir:?}/key" "$dir/request"; exit 1; }      # прошлый разговор ещё идёт
     [[ -p $dir/in ]] || mkfifo -m600 "$dir/in" || exit 2
-    rm -f "$dir/auth"
+    rm -f "$dir/auth" "$dir/auth-gate"
     echo '{"running": true}' > "$dir/out" || exit 2
     exec 8>&-   # read уже видит начало нового разговора
     TROPO_PLAIN=$mode setsid "$0" talk "$input" "$@" </dev/null &>/dev/null &
@@ -90,6 +95,30 @@ talk)
     # Канал открыт и на чтение, и на запись, поэтому не закрывается между ответами.
     exec 3<>"$dir/in"
     while read -rt 0.01 -u 3; do :; done        # ответы, которых прошлый разговор не дождался
+    if [[ ${TROPO_PLAIN:-} != plain ]]; then
+        gate=$BASHPID-$RANDOM$RANDOM$RANDOM
+        warning=$(auth_warning before "$gate") || warning=
+        if [[ $warning ]] && printf '%s\n' "$gate" >"$dir/auth-gate" && printf '%s\n' "$warning" >>"$dir/out"; then
+            # Не пускаем старый ответ от другого окна или предыдущего разговора к запросу пароля.
+            choice=
+            while read -r -u 3 reply; do
+                case $reply in
+                    "auth:$gate:try") choice=try; break ;;
+                    "auth:$gate:cancel") break ;;
+                esac
+            done
+            rm -f "$dir/auth-gate"
+            if [[ $choice != try ]]; then
+                rm -f "$dir/key" "$dir/request"
+                printf '%s\n' '{"end":"По твоему решению ничего не менял."}' '{"over": true}' >>"$dir/out"
+                exit 0
+            fi
+            # Теперь read должен показывать настоящий запрос пароля, а не уже отвеченное предупреждение.
+            echo '{"running": true}' >"$dir/out"
+        else
+            rm -f "$dir/auth-gate"
+        fi
+    fi
     writer=
     if [[ $input == file && $1 == crew ]]; then
         exec 3<&4 4<&-
@@ -116,6 +145,10 @@ talk)
         code=$?
         rm -f "$dir/auth"
         [[ $code == 143 && $(head -n 2 "$dir/out") == '{"running": true}' ]] && code=126
+        if [[ ( $code == 126 || $code == 127 ) && $(head -n 2 "$dir/out") == '{"running": true}' ]]; then
+            warning=$(auth_warning after) || warning=
+            [[ ! $warning ]] || printf '%s\n' "$warning" >>"$dir/out"
+        fi
     fi
     if [[ $writer ]]; then
         # Если отменили ввод пароля, читать из канала уже некому.
@@ -170,6 +203,16 @@ open)                                           # «Знакомство» из 
     # ExitType=cgroup: закрыли окно посреди работы, а разговор с агентом живёт дальше. Из меню Plasma открывает так же.
     shift
     systemd-run --user --quiet --collect -p ExitType=cgroup -p ManagedOOMPreference=omit "$0" "$@" 2>/dev/null || setsid -f "$0" "$@" &>/dev/null
+    ;;
+auth-answer)
+    [[ $2 =~ ^[0-9]+-[0-9]+$ && ( $3 == try || $3 == cancel ) && -p $dir/in ]] || exit 1
+    exec 7>"$dir/auth-gate.lock" || exit 1
+    flock 7 || exit 1
+    [[ -f $dir/auth-gate && ! -L $dir/auth-gate ]] || exit 1
+    read -r gate <"$dir/auth-gate" || exit 1
+    [[ $gate == "$2" ]] || exit 1
+    rm -f "$dir/auth-gate" || exit 1
+    printf 'auth:%s:%s\n' "$gate" "$3" 1<>"$dir/in"
     ;;
 answer) [[ -p $dir/in ]] && printf '%s\n' "$2" 1<>"$dir/in" ;;
 *)

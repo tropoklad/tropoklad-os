@@ -6,16 +6,43 @@ import QtQuick.Layouts
 QQC.ToolBar {
     id: bar
     required property Talk conversation
-    visible: conversation.password !== ""
+    readonly property bool waiting: conversation.authToken !== ""
+    visible: waiting || conversation.password !== ""
+    Shortcut {
+        enabled: bar.waiting
+        sequence: "Escape"
+        onActivated: bar.conversation.answerAuth(false)
+        onActivatedAmbiguously: bar.conversation.answerAuth(false)
+    }
+    Connections {
+        target: bar.conversation
+        function onAuthTokenChanged() {
+            if (bar.waiting)
+                cancel.forceActiveFocus();
+        }
+    }
     contentItem: RowLayout {
         QQC.Label {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: "Жду пароль. Его окно может быть под этим"
+            textFormat: Text.PlainText
+            text: bar.waiting ? bar.conversation.authWarning : "Жду пароль. Его окно может быть под этим"
         }
         QQC.Button {
+            visible: bar.waiting
+            enabled: !bar.conversation.authResponding
+            text: "Всё равно попробовать"
+            Keys.onShortcutOverride: event => { if (bar.waiting && event.key === Qt.Key_Escape) event.accepted = true; }
+            Keys.onEscapePressed: bar.conversation.answerAuth(false)
+            onClicked: bar.conversation.answerAuth(true)
+        }
+        QQC.Button {
+            id: cancel
+            enabled: !bar.waiting || !bar.conversation.authResponding
             text: "Отменить"
-            onClicked: bar.conversation.cancelPassword()
+            Keys.onShortcutOverride: event => { if (bar.waiting && event.key === Qt.Key_Escape) event.accepted = true; }
+            Keys.onEscapePressed: if (bar.waiting) bar.conversation.answerAuth(false)
+            onClicked: bar.waiting ? bar.conversation.answerAuth(false) : bar.conversation.cancelPassword()
         }
     }
 }

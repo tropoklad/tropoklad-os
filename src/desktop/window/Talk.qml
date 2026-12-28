@@ -10,6 +10,9 @@ Item {
     property bool busy: false
     property bool joining: false
     property string password: ""
+    property string authWarning: ""     // отдельное ожидание до запуска pkexec
+    property string authToken: ""
+    property bool authResponding: false
     property string previewSource: ""
     property string request: ""
     property string digest: ""
@@ -159,6 +162,13 @@ Item {
             send(helper + " cancel " + password, "", "");
     }
 
+    function answerAuth(again: bool) {
+        if (authToken && !authResponding) {
+            authResponding = true;
+            send(helper + " auth-answer " + authToken + (again ? " try" : " cancel"), "", "");
+        }
+    }
+
     // Окно открыли, а прошлый разговор ещё идёт: подхватываем.
     function join() {
         if (busy || joining)
@@ -174,6 +184,8 @@ Item {
         previewSource = request = digest = "";
         poll.stop();
         password = "";
+        authWarning = authToken = "";
+        authResponding = false;
         busy = false;
         question = "";
         selection = null;
@@ -187,7 +199,7 @@ Item {
             return;
         previous = out;
         const said = [], asks = [], plain = [];
-        let done = false, fail = 0, end = "", auth = "";
+        let done = false, fail = 0, end = "", auth = "", warning = "", token = "", locked = "";
         for (const line of out.split("\n").filter(Boolean)) {
             let e;
             try {
@@ -200,6 +212,12 @@ Item {
                 plain.push(line);
                 continue;
             }
+            if (typeof e.auth_warning === "string" && typeof e.auth_token === "string" && /^[0-9]+-[0-9]+$/.test(e.auth_token)) {
+                warning = e.auth_warning;
+                token = e.auth_token;
+            }
+            if (typeof e.auth_locked === "string")
+                locked = e.auth_locked;
             if (e.running && typeof e.password === "string" && /^[0-9]+-[0-9]+$/.test(e.password))
                 auth = e.password;
             if (e.crew !== undefined)
@@ -226,6 +244,10 @@ Item {
                 talk.reportPath = e.report;
         }
         password = done ? "" : auth;
+        if (authToken !== token || done || auth)
+            authResponding = false;
+        authToken = done || auth ? "" : token;
+        authWarning = authToken ? warning : "";
         if (JSON.stringify(said) !== JSON.stringify(live))
             live = said;
         const pending = !done && asks.length > asked ? asks[asks.length - 1] : "";
@@ -243,7 +265,7 @@ Item {
         }
         if (done) {
             const message = end || plain.join("\n") || (fail ? "Не вышло." : "Готово.");
-            finish(fail === 126 || fail === 127 ? "Без пароля ничего не меняю." : message, fail !== 0);
+            finish(fail === 126 || fail === 127 ? locked || "Без пароля ничего не меняю." : message, fail !== 0);
         }
     }
 
@@ -266,6 +288,9 @@ Item {
             } else if (source.startsWith(talk.helper + " terminal ")) {
                 if (data["exit code"] !== 0 && !talk.busy)
                     talk.finish("Не удалось открыть терминал для Codex.", true);
+            } else if (source.startsWith(talk.helper + " auth-answer ")) {
+                if (data["exit code"] !== 0)
+                    talk.authResponding = false;
             } else if (source.startsWith(talk.helper + " answer ") && data["exit code"] !== 0 && talk.busy) {
                 talk.asked = Math.max(0, talk.asked - 1);
                 talk.previous = "";

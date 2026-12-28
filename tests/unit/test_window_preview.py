@@ -209,5 +209,76 @@ exit 126
         self.assertIn('"fail": 126', out)
         self.assertIn('"over": true', out)
 
+    def _auth_fixture(self):
+        home = self.helper.parent
+        checker = home / 'faillock.py'
+        checker.write_text(r"""import json, os, sys
+from pathlib import Path
+folder = Path(os.environ['XDG_RUNTIME_DIR'])
+with (folder / 'checks').open('a') as log:
+    log.write(sys.argv[1] + '\n')
+if sys.argv[1] == 'before' and (folder / 'warn').exists():
+    print(json.dumps({'auth_warning': 'Осталась одна попытка.', 'auth_token': sys.argv[2]}))
+elif sys.argv[1] == 'after' and (folder / 'locked').exists():
+    print(json.dumps({'auth_locked': 'Пароль закрыт до 13:45.'}))
+""")
+        self.helper.write_text(self.helper.read_text().replace('/usr/lib/tropo/app/tropo/faillock.py', str(checker)))
+        self.helper.chmod(0o700)
+        pkexec = home / 'pkexec'
+        pkexec.write_text('#!/bin/bash\necho called >>"$XDG_RUNTIME_DIR/pkexec-calls"\nexit 126\n')
+        pkexec.chmod(0o700)
+        self.enterContext(patch.dict(os.environ, PATH=f"{home}:{os.environ['PATH']}"))
+        return home
+
+    def _gate(self):
+        self.window('start', 'do')
+        return next(json.loads(line)['auth_token'] for line in self.until('auth_token').splitlines() if 'auth_token' in line)
+
+    def test_auth_warning_requires_explicit_try_and_reads_once_after_failure(self):
+        home = self._auth_fixture()
+        (home / 'warn').touch()
+        (home / 'locked').touch()
+        token = self._gate()
+        self.assertFalse((home / 'pkexec-calls').exists())
+        self.assertEqual((home / 'checks').read_text().splitlines(), ['before'])
+        self.window('read')
+        self.window('read')
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.window('auth-answer', '0-0', 'try')
+        self.assertFalse((home / 'pkexec-calls').exists())
+        self.window('auth-answer', token, 'try')
+        out = self.until('"over"')
+        self.assertIn('auth_locked', out)
+        self.assertIn('"fail": 126', out)
+        self.assertEqual((home / 'pkexec-calls').read_text().splitlines(), ['called'])
+        self.assertEqual((home / 'checks').read_text().splitlines(), ['before', 'after'])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.window('auth-answer', token, 'try')
+
+    def test_auth_cancel_does_not_launch_and_next_request_after_unlock(self):
+        home = self._auth_fixture()
+        (home / 'warn').touch()
+        token = self._gate()
+        self.window('auth-answer', token, 'cancel')
+        self.assertIn('ничего не менял', self.until('"over"'))
+        self.assertFalse((home / 'pkexec-calls').exists())
+        self.assertEqual((home / 'checks').read_text().splitlines(), ['before'])
+        (home / 'warn').unlink()
+        self.window('start', 'do')
+        out = self.until('"fail": 126')
+        self.assertNotIn('auth_warning', out)
+        self.assertNotIn('auth_locked', out)
+        self.assertEqual((home / 'checks').read_text().splitlines(), ['before', 'before', 'after'])
+
+    def test_plain_no_faillock_check(self):
+        home = self._auth_fixture()
+        (home / 'warn').touch()
+        self.program.write_text('#!/bin/bash\necho done\n')
+        self.program.chmod(0o700)
+        self.window('plain', 'report')
+        self.assertIn('done', self.until('"over"'))
+        self.assertFalse((home / 'checks').exists())
+        self.assertFalse((home / 'pkexec-calls').exists())
+
     def test_timeout(self):
         self.assertNotEqual(self.preview("sleep 30").returncode, 0)

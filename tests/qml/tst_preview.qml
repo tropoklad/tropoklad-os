@@ -117,6 +117,64 @@ TestCase {
         compare(talk.sent.length, 2);
     }
 
+    function test_auth_warning_and_try() {
+        reply('{"unknown":true}');
+        verify(!bar.visible && !talk.authToken);
+        talk.hear('{"running": true}\n{"auth_warning":"Осталась одна попытка. Ещё одна отмена или ошибка, и пароль закроется на 10 минут.","auth_token":"12-34"}');
+        verify(bar.visible && !talk.password && talk.busy);
+        compare(talk.authToken, "12-34");
+        const items = Array.from(bar.contentItem.children);
+        verify(items.some(item => item.text === talk.authWarning && item.visible));
+        const attempt = items.find(item => item.text === "Всё равно попробовать");
+        verify(attempt.visible && attempt.enabled);
+        attempt.clicked();
+        compare(talk.sent[2].command, talk.helper + " auth-answer 12-34 try");
+        verify(!attempt.enabled);
+        attempt.clicked();
+        compare(talk.sent.length, 3);
+        talk.hear('{"running":true,"password":"56-78"}');
+        verify(!talk.authToken && !talk.authWarning && bar.visible);
+        verify(!attempt.visible);
+        verify(items.some(item => item.text === "Жду пароль. Его окно может быть под этим"));
+        talk.hear('{"fail":126}\n{"over":true}');
+        compare(talk.result, "Без пароля ничего не меняю.");
+    }
+
+    function test_auth_warning_cancel_and_escape() {
+        reply('{"unknown":true}');
+        const gate = '{"running": true}\n{"auth_warning":"Пароль закрыт до 13:45.","auth_token":"12-35"}';
+        talk.hear(gate);
+        const cancel = Array.from(bar.contentItem.children).find(item => item.text === "Отменить");
+        verify(bar.visible && cancel.visible);
+        cancel.clicked();
+        compare(talk.sent[2].command, talk.helper + " auth-answer 12-35 cancel");
+        talk.hear('{"end":"По твоему решению ничего не менял."}\n{"over":true}');
+        verify(!bar.visible && !talk.busy);
+        talk.busy = true;
+        talk.hear(gate.replace("12-35", "12-36"));
+        cancel.forceActiveFocus();
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => talk.sent.length === 4);
+        compare(talk.sent[3].command, talk.helper + " auth-answer 12-36 cancel");
+    }
+
+    function test_auth_after_refusal() {
+        reply('{"unknown":true}');
+        talk.hear('{"running":true,"password":"12-34"}');
+        talk.hear('{"auth_locked":"Пароль закрыт до 13:45: было три отмены или ошибки."}\n{"fail":126}\n{"over":true}');
+        verify(!bar.visible && !talk.busy && !talk.password);
+        compare(talk.result, "Пароль закрыт до 13:45: было три отмены или ошибки.");
+    }
+
+    function test_auth_join() {
+        talk.finish("", false);
+        talk.joining = true;
+        const gate = '{"running": true}\n{"auth_warning":"Пароль закрыт.","auth_token":"12-39"}';
+        shell.newData(talk.helper + " read join", {"exit code": 0, stdout: gate});
+        verify(talk.busy && bar.visible && !talk.password);
+        compare(talk.authToken, "12-39");
+    }
+
     function test_password_closed() {
         reply('{"unknown":true}');
         talk.hear('{"running": true}');
