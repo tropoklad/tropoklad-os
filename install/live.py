@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,8 @@ UNKNOWN = "не смог проверить"
 MODELS = Path(__file__).with_name("models.toml")
 EFI = Path("/sys/firmware/efi")
 IWD = Path("/var/lib/iwd")
+IWD_SERVICE = "net.connman.iwd"
+MIRROR = "https://geo.mirror.pkgbuild.com/core/os/x86_64/core.db"
 
 
 def run(*args, timeout=8):
@@ -163,20 +166,21 @@ def wifi_status():
 
 
 def internet():
-    url = "https://geo.mirror.pkgbuild.com/core/os/x86_64/core.db"
     for attempt in range(3):           # одиночный обрыв ещё не значит, что интернета нет
         if attempt:
             time.sleep(1)
-        if run("curl", "-qfsIL", "-m", "6", url) is not None:
+        if run("curl", "-qfsIL", "-m", "6", MIRROR) is not None:
             return OK, "сервер установки доступен"
     return BAD, "нет связи с сервером установки: подключи кабель или выбери Wi-Fi в tropo-install"
 
 
-def check():
+def check(installing=False):
     failed = False
     sound = read("/proc/asound/pcm")
+    connection = internet()
+    wireless = ("", "") if installing and connection[0] == OK else wifi_status()
     for title, (status, detail) in [
-        ("Интернет", internet()), ("Wi-Fi", wifi_status()), ("Видеокарта", graphics()),
+        ("Интернет", connection), ("Wi-Fi", wireless), ("Видеокарта", graphics()),
         ("Звук", (UNKNOWN, "выход виден, звук не проигрывал") if "playback" in sound
          else ("не найден", "звуковой карты не видно")),
         ("Память", memory()), ("Место на диске", space()), ("Secure Boot", secure()),
@@ -208,13 +212,158 @@ def stored(name, kind, folder):
     return folder / f"{stem}.{kind}"
 
 
-def connect(device, name, password, hidden, folder):
-    """Подключить сеть. Пусто: вышло, иначе что сказать человеку.
+def time_left(deadline, limit):
+    return max(0, min(limit, deadline - time.monotonic()))
 
-    Пароль кладём в запись iwd сами. Вызванный одной командой iwctl 3.12 спрашивает его, показывает на экране и бросает,
-    для скрытой сети не спрашивает вовсе, а в параметрах пароль виден всем в списке программ.
+
+def pause(deadline, seconds=0.5):
+    time.sleep(time_left(deadline, seconds))
+
+
+def bus_call(path, interface, method, *args, timeout=5):
+    """JSON busctl; имя ошибки он отдельно отдаёт в NOTIFY_SOCKET (BUSERROR).
+
+    stderr — только человеческое описание, не разбираем и не печатаем.
     """
-    path = stored(name, "psk" if password else "open", folder)
+    if timeout <= 0:
+        return None, "unknown"
+    command = ("busctl", "--json=short", "--no-pager", "--auto-start=no", "--allow-interactive-authorization=no",
+               f"--timeout={timeout:.3f}s", "call", IWD_SERVICE, path, interface, method, *args)
+    env = {**os.environ, "LC_ALL": "C", "TERM": "dumb"}
+    env.pop("NOTIFY_SOCKET", None)
+    with tempfile.TemporaryDirectory(prefix="tropo-iwd-") as directory:
+        notify = None
+        try:
+            notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            notify.bind(str(Path(directory) / "notify"))
+            notify.setblocking(False)
+            env["NOTIFY_SOCKET"] = str(Path(directory) / "notify")
+        except OSError:
+            if notify is not None:
+                notify.close()
+            notify = None
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
+            if result.returncode:
+                if notify is not None:
+                    with suppress(OSError):
+                        message = notify.recv(512).decode("ascii", errors="replace")
+                        match = re.fullmatch(r"BUSERROR=(net\.connman\.iwd\.[A-Za-z]+)\n?", message)
+                        if match:
+                            return None, match[1].removeprefix(IWD_SERVICE + ".")
+                return None, "unknown"
+            if not result.stdout.strip():
+                return [], ""
+            value = json.loads(result.stdout)
+            return value["data"], ""
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            return None, "unknown"
+        finally:
+            if notify is not None:
+                notify.close()
+
+
+def object_path(value):
+    return isinstance(value, str) and re.fullmatch(r"/net/connman/iwd(?:/[A-Za-z0-9_]+)+", value) is not None
+
+
+def properties(objects, path, interface):
+    try:
+        values = objects[path][IWD_SERVICE + "." + interface]
+        return {key: value["data"] for key, value in values.items()}
+    except (AttributeError, KeyError, TypeError):
+        return {}
+
+
+class WifiBus:
+    def __init__(self, deadline):
+        self.deadline = deadline
+
+    def call(self, path, interface, method, *args, limit=5):
+        interface = IWD_SERVICE + "." + interface
+        return bus_call(path, interface, method, *args, timeout=time_left(self.deadline, limit))
+
+    def objects(self):
+        data, error = bus_call("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                               timeout=time_left(self.deadline, 5))
+        if not error and isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+            return data[0]
+        return None
+
+    def devices(self):
+        objects = self.objects()
+        if objects is None:
+            return []
+        rows = []
+        for path in objects:
+            device = properties(objects, path, "Device")
+            station = properties(objects, path, "Station")
+            if object_path(path) and device.get("Powered") is True and station:
+                name = device.get("Name")
+                if isinstance(name, str) and re.fullmatch(r"[\w.-]+", name):
+                    rows.append((path, name, station.get("State")))
+        return rows
+
+    def state(self, station):
+        objects = self.objects()
+        if objects is None:
+            return None, None
+        state = properties(objects, station, "Station")
+        network = properties(objects, state.get("ConnectedNetwork"), "Network")
+        if network.get("Device") != station:
+            network = {}
+        return state.get("State"), (network.get("Name"), network.get("Type"))
+
+    def networks(self, station):
+        data, error = self.call(station, "Station", "GetOrderedNetworks")
+        if error or not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], list):
+            return None
+        objects = self.objects()
+        if objects is None:
+            return None
+        result = []
+        for row in data[0]:
+            if not isinstance(row, list) or len(row) != 2 or not object_path(row[0]) or type(row[1]) is not int:
+                return None
+            path, signal = row
+            props = properties(objects, path, "Network")
+            name, kind = props.get("Name"), props.get("Type")
+            if not props or props.get("Device") != station:
+                return None                 # список уже сменился; отсутствие не доказано
+            if isinstance(name, str) and name.isprintable() and kind in ("psk", "open", "8021x"):
+                result.append((path, name, kind, round(signal / 100)))
+        return result
+
+    def scan(self, station):
+        _, error = self.call(station, "Station", "Scan", limit=3)
+        if error:
+            return None
+        end = min(self.deadline, time.monotonic() + 8)
+        for _ in range(16):
+            if time_left(end, 1) <= 0:
+                break
+            objects = self.objects()
+            if objects is None:
+                return None
+            scanning = properties(objects, station, "Station").get("Scanning")
+            if scanning is False:
+                return self.networks(station)
+            if scanning is not True:
+                return None
+            pause(end)
+        return None
+
+
+def find_network(rows, name, kind):
+    if rows is None:
+        return None
+    return next((path for path, ssid, security, _ in rows if (ssid, security) == (name, kind)), None)
+
+
+def connect(bus, station, name, password, hidden, folder, deadline):
+    """До дедлайна только выбранная сеть; пароль не покидает запись iwd."""
+    kind = "psk" if password else "open"
+    path = stored(name, kind, folder)
     data = ["[Settings]\nHidden=true\n"] if hidden else []
     if password:
         value = re.sub("^ +", lambda m: r"\s" * len(m[0]), password.replace("\\", r"\\"))
@@ -226,28 +375,87 @@ def connect(device, name, password, hidden, folder):
         with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
             f.write("\n".join(data))
         draft.replace(path)
-        time.sleep(1)
+        pause(bus.deadline, 1)
+
+    target = (name, kind)
+    visible = not hidden
+    lost = False
+    returned = False
     tries = 0
-    for turn in range(80):
-        # iwd может подключаться и сам, как только прочёл запись: тогда нашу команду он отвергнет. Поэтому верим состоянию.
-        state = dict(stations() or []).get(device)
-        if state == "connected" and active(device) == name:
-            return ""
-        if state == "disconnected":
-            if tries == 2:
+    failure = ""
+    rejected = False
+    success = False
+    try:
+        for turn in range(100):
+            if time_left(bus.deadline, 1) <= 0:
                 break
-            if any(found == name for _, found, _, _ in networks(device)):
-                tries += 1                     # после отказа iwd на первый вызов ждёт пароль от человека, запись берёт на второй
-                run("iwctl", "--dont-ask", "--", "station", device, "connect", name, timeout=60)
+            state, connected = bus.state(station)
+            if state == "connected" and connected == target:
+                success = True
+                return ""
+            if state in ("connecting", "roaming", "disconnecting"):
+                if turn % 10 == 0:
+                    print("Жду ответа от сети…", flush=True)
+                pause(bus.deadline)
                 continue
-            if turn % 10 == 0:
-                run("iwctl", "station", device, "scan")
-        time.sleep(0.5)
-    path.unlink(missing_ok=True)               # с неверным паролем iwd стучался бы в сеть снова и снова
-    run("systemctl", "restart", "iwd")         # отвергнутый пароль iwd держит в памяти и проверил бы им следующий, верный
-    if not tries:
-        return f"Сеть «{name}» не отвечает. Проверь имя до буквы и подойди ближе к роутеру."
-    return "Не удалось подключиться. " + ("Проверь пароль и попробуй ещё раз." if password else "Попробуй ещё раз.")
+            if state not in ("connected", "disconnected"):
+                break
+            rows = bus.scan(station) if tries or lost or hidden else bus.networks(station)
+            selected = find_network(rows, *target)
+            if rows is None:
+                if turn % 10 == 0:
+                    print("Жду ответа от сети…", flush=True)
+                pause(bus.deadline)
+                continue
+            if selected is None:
+                # Только после завершённого сканирования, не после одного Failed.
+                if not tries and not lost and not hidden:
+                    rows = bus.scan(station)
+                    if rows is None:
+                        pause(bus.deadline)
+                        continue
+                    if find_network(rows, *target):
+                        pause(bus.deadline)
+                        continue
+                if visible:
+                    if not lost:
+                        print("Сеть пропала из списка. Ищу её снова…", flush=True)
+                    lost = True
+                if turn % 10 == 0:
+                    print("Продолжаю искать сеть…", flush=True)
+                pause(bus.deadline, 2)
+                continue
+            visible = True
+            if lost:
+                print("Сеть снова видна. Пробую подключиться ещё раз.", flush=True)
+                lost = False
+                returned = True
+            if failure == "NoAgent" and password and rejected and tries > 1 and not returned:
+                return "Не удалось подтвердить пароль. Проверь пароль и попробуй ещё раз."
+            # NoAgent не запускает соединение, а только сбрасывает запрос секрета.
+            # Если сеть вернулась, после этого даём ей одну реальную попытку.
+            if tries >= 2 and not (returned and tries == 2 and failure == "NoAgent"):
+                break
+            tries += 1
+            _, failure = bus.call(selected, "Network", "Connect", limit=22)
+            rejected |= failure == "Failed"
+            pause(bus.deadline)
+        if time_left(bus.deadline, 1) > 0:
+            state, connected = bus.state(station)
+            if state == "connected" and connected == target:
+                success = True
+                return ""
+        if lost or (hidden and not visible):
+            if hidden:
+                return f"Сеть «{name}» не отвечает. Проверь имя до буквы и подойди ближе к роутеру."
+            return "Сеть пропала. Подойди ближе к роутеру или дождись его включения."
+        return "Не удалось подключиться. Попробуй ещё раз или выбери другую сеть."
+    finally:
+        if not success:
+            path.unlink(missing_ok=True)  # иначе отвергнутый пароль iwd проверит снова
+            timeout = time_left(deadline, 5)
+            if timeout:
+                run("systemctl", "restart", "iwd", timeout=timeout)
 
 
 def active(device):
@@ -256,41 +464,108 @@ def active(device):
     return match[1] if match else None
 
 
-def address():
-    """Роутер выдаёт адрес не сразу: обычный dnsmasq сначала три секунды проверяет, свободен ли он."""
-    for attempt in range(40):
-        if run("ip", "route", "show", "default"):
-            return
-        if not attempt:
-            print("Жду адрес от роутера, это до 20 секунд.", flush=True)
-        time.sleep(0.5)
-    if not run("ip", "-6", "route", "show", "default"):
-        print("Роутер не дал адрес. Проверь, есть ли интернет на других устройствах, или подключи кабель.")
+def address(bus, station, device, deadline, target=None):
+    """Отдельно проверяем связь с точкой, адрес и доступность сервера."""
+    print("Жду адрес от роутера, это до 20 секунд.", flush=True)
+    end = min(deadline, time.monotonic() + 20)
+    configured = False
+    checked = False
+    for _ in range(40):
+        if time_left(end, 1) <= 0:
+            break
+        state, connected = bus.state(station)
+        if state == "disconnected" or (state == "connected" and target is not None and connected != target):
+            return "Сеть пропала. Подойди ближе к роутеру или дождись его включения."
+        if state is None:
+            return "Не удалось проверить подключение."
+        if state != "connected":
+            pause(end)
+            continue
+        # Маршрут другого адаптера не доказывает, что выбранная сеть выдала адрес.
+        for family in ("-4", "-6"):
+            timeout = time_left(end, 2)
+            if not timeout:
+                break
+            routes = run("ip", family, "-j", "route", "show", "default", "dev", device, timeout=timeout)
+            timeout = time_left(end, 2)
+            if not timeout:
+                break
+            addresses = run("ip", family, "-j", "address", "show", "dev", device, "scope", "global", timeout=timeout)
+            if routes is None or addresses is None:
+                return "Не удалось проверить сетевой адрес."
+            try:
+                routed = any(row.get("dev") == device for row in json.loads(routes))
+                family_configured = any(info.get("scope") == "global" and not info.get("tentative")
+                                        for link in json.loads(addresses) for info in link.get("addr_info", []))
+                configured |= family_configured
+                checked = True
+            except (ValueError, AttributeError, TypeError):
+                return "Не удалось проверить сетевой адрес."
+            if routed and family_configured:
+                print("Проверяю связь с сервером установки.", flush=True)
+                for _ in range(2):
+                    timeout = time_left(deadline, 6)
+                    if timeout and run("curl", "-qfsIL", "-m", str(timeout), MIRROR, timeout=timeout) is not None:
+                        return ""
+                return "Сеть подключена, но до сервера установки нет связи. Проверь интернет или подключи кабель."
+        pause(end)
+    if not checked:
+        return "Не успел проверить сетевой адрес."
+    if configured:
+        return "Адрес есть, но роутер не указал путь в интернет. Подожди или подключи кабель."
+    return "Роутер не дал адрес. Подожди или подключи кабель."
+
+
+def finish_wifi(station, device, deadline, target=None):
+    while True:
+        bus = WifiBus(deadline)
+        trouble = address(bus, station, device, deadline, target)
+        if not trouble:
+            return True
+        print(trouble)
+        answer = input("r — проверить ещё раз, n — выбрать другую сеть, Enter — пропустить: ").strip().lower()
+        if answer == "n":
+            return False
+        if answer != "r":
+            return True
+        deadline = time.monotonic() + 90
 
 
 def wifi():
     alternative = "Подключи кабель или раздай интернет с телефона по USB."
-    devices = stations() or []
-    if not devices:
-        if not run("ip", "route", "show", "default"):      # по кабелю уже есть, пугать нечем
-            print("Не нашёл Wi-Fi.", alternative)
+    print("Проверяю, доступен ли сервер установки.", flush=True)
+    if internet()[0] == OK:
         return
-    if any(state == "connected" for _, state in devices):
-        return address()
-    device = devices[0][0]
-    run("iwctl", "station", device, "scan")
-    for _ in range(10):
-        time.sleep(0.5)
-        listing = run("iwctl", "station", "list") or ""
-        if re.search(rf"^\s*{re.escape(device)}\s+\S+\s+no\b", listing, re.M):
-            break
-    choices = networks(device)
-    if not choices:
-        print("Не нашёл сетей Wi-Fi.", alternative)
-    other = str(len(choices) + 1)
+    bus = WifiBus(time.monotonic() + 20)
+    devices = bus.devices()
+    if not devices:
+        print("Нет связи с сервером установки.", alternative)
+        return
+    station, device, state = next((row for row in devices if row[2] == "connected"), devices[0])
+    if state == "connected" and finish_wifi(station, device, time.monotonic() + 90):
+        return
     labels = {"psk": "пароль", "open": "без пароля", "8021x": "логин и пароль"}
     while True:
-        for i, (power, name, kind, _) in enumerate(choices, 1):
+        print("Ищу сети Wi-Fi…", flush=True)
+        bus = WifiBus(time.monotonic() + 15)
+        for _ in range(8):
+            current = next((row for row in bus.devices() if row[1] == device), None)
+            if current:
+                station = current[0]
+                break
+            if time_left(bus.deadline, 1) <= 0:
+                break
+            pause(bus.deadline)
+        else:
+            current = None
+        if current is None:
+            print("Wi-Fi сейчас недоступен.", alternative)
+            return
+        choices = bus.scan(station) or []
+        if not choices:
+            print("Не нашёл сетей Wi-Fi.", alternative)
+        other = str(len(choices) + 1)
+        for i, (_, name, kind, power) in enumerate(choices, 1):
             print(f"{i}. {name} ({power} дБм, {labels[kind]})")
         print(f"{other}. Моей сети нет в списке")
         answer = input("Номер сети Wi-Fi или Enter для пропуска: ").strip()
@@ -315,12 +590,15 @@ def wifi():
             if (password or not hidden) and not re.fullmatch("[ -~]{8,63}", password):
                 print("Пароль Wi-Fi это от 8 до 63 латинских букв, цифр и знаков. Попробуй ещё раз.")
                 continue
-        print("Ищу сеть, это до полминуты." if hidden else "Подключаюсь.", flush=True)
-        if trouble := connect(device, name, password, hidden, IWD):
+        print("Ищу сеть." if hidden else "Подключаюсь.", flush=True)
+        start = time.monotonic()
+        bus = WifiBus(start + 60)
+        if trouble := connect(bus, station, name, password, hidden, IWD, start + 65):
             print(trouble)
             continue
-        print("Wi-Fi подключён.")
-        return address()
+        print("Wi-Fi подключён.", flush=True)
+        if finish_wifi(station, device, start + 90, (name, "psk" if password else "open")):
+            return
 
 
 def profile(name, kind, folder):
@@ -414,7 +692,7 @@ def contents(disk):
 
 def main(command):
     if command in ("check", "report"):
-        failed = check()
+        failed = check(installing=command == "report")
         return 2 if failed and command == "report" else 0
     if command == "disks":
         for name in disks() or {}:

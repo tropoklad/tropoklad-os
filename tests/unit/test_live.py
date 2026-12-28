@@ -111,81 +111,175 @@ class Live(unittest.TestCase):
         self.assertIn("ssid=" + "".join(f"{b};" for b in SSID.encode()), target.read_text())
         self.assertNotIn("test secret", self.out.getvalue())
 
-    routes, route6 = ("default via 192.168.1.1 dev wlan0",), ""
+    # Станция iwd в отдельной подмене D-Bus. Имена и типы приходят структурой,
+    # не английской таблицей или причиной, которую придумал тест.
+    station = "/net/connman/iwd/0/1"
+    service = live.IWD_SERVICE + "."
+    radio = True
+    cable = False
+    online = True
+    route4 = True
+    route6 = False
+    ip4 = True
+    ip6 = False
+    address_after = 0
 
-    def choose_wifi(self, answers, *passwords, listing="", active=""):
-        """Выбор сети: что человек набрал, видна ли сеть и к какой подключились. Возвращает команды подключения."""
-        self.commands.update({"iwctl station list": " wlan0 disconnected no", "iwctl station wlan0 scan": "",
-                              "iwctl station wlan0 get-networks rssi-dbms": listing,
-                              "iwctl station wlan0 show": f" Connected network {active}"})
-        connects = []
-        routes = iter(self.routes)
+    def choose_wifi(self, answers, *passwords, listing=(), active="", outcomes=(), scans=(), auto=True, slowdown=0):
+        """Подмена busctl; исходы Connect и завершённые Scan независимы от секретов."""
+        calls, connect_calls = [], []
+        clock = [0.0]
+        self.elapsed = clock
+        rows = list(listing)
+        scan_steps = iter(scans)
+        replies = iter(outcomes)
+        connected = [""]
+        attempt = [0]
+
+        def variants(**props):
+            return {key: {"data": value} for key, value in props.items()}
+
+        def path_for(name, kind):
+            return self.station + "/" + name.encode().hex() + "_" + kind
+
+        def bus(path, interface, method, *args, timeout=5):
+            calls.append((path, interface, method, args, timeout))
+            if timeout <= 0:
+                return None, "unknown"
+            if slowdown and password_times:
+                clock[0] += min(timeout, slowdown)
+            if method == "GetManagedObjects":
+                if not self.radio:
+                    return [{}], ""
+                written = [p for p in self.root.iterdir() if p.suffix in (".psk", ".open")]
+                if active and auto and written and not connected[0]:
+                    connected[0] = active
+                if active and auto and not written and not connected[0] and connect_calls:
+                    connected[0] = active
+                # Открытый Wi-Fi без профиля и заранее подключённая сеть разделены.
+                state = {"State": "connected" if connected[0] else "disconnected", "Scanning": False}
+                all_rows = list(rows)
+                if connected[0]:
+                    kind = next((k for n, k, _ in rows if n == connected[0]), None)
+                    if kind is None:
+                        kind = "psk" if live.stored(connected[0], "psk", self.root).exists() else "open"
+                        all_rows.append((connected[0], kind, -40))
+                    state["ConnectedNetwork"] = path_for(connected[0], kind)
+                result = {self.station: {self.service + "Device": variants(Powered=True, Name="wlan0"),
+                                        self.service + "Station": variants(**state)}}
+                for name, kind, _ in all_rows:
+                    result[path_for(name, kind)] = {self.service + "Network":
+                                                   variants(Name=name, Type=kind, Device=self.station)}
+                return [result], ""
+            if method == "GetOrderedNetworks":
+                return [[[path_for(n, k), signal * 100] for n, k, signal in rows]], ""
+            if method == "Scan":
+                change = next(scan_steps, None)
+                if change == "error":
+                    return None, "Failed"
+                if change is not None:
+                    rows[:] = change
+                return [], ""
+            if method == "Connect":
+                connect_calls.append(path)
+                reply = next(replies, "Failed")
+                if reply == "ok":
+                    connected[0] = next(n for n, k, _ in rows if path == path_for(n, k))
+                    return [], ""
+                return None, reply
+            raise AssertionError((path, interface, method))
 
         def fake(*args, **_):
-            if args[-3:] == ("route", "show", "default"):
-                return next(routes, "") if len(args) == 4 else self.route6
-            if "connect" in args:
-                connects.append(args)
-                return None                    # iwd уже подключается сам и нашу команду отверг: это ещё не отказ
-            if args == ("iwctl", "station", "list") and active and (connects or len(list(Path(self.root).iterdir())) > 1):
-                states.append("connected" if "connecting" in states else "connecting")
-                return f" wlan0 {states[-1]} no"
+            if args[0] == "curl":
+                return "HTTP/2 200" if self.cable or (connected[0] and self.online) else None
+            if args[0] == "systemctl":
+                connected[0] = ""
+                return ""
+            if args[0] == "ip":
+                ipv6 = args[1] == "-6"
+                if args[3] == "route":
+                    attempt[0] += not ipv6
+                    ready = attempt[0] > self.address_after and (self.route6 if ipv6 else self.route4)
+                    return json.dumps([{"dev": "wlan0"}] if ready else [])
+                ready = attempt[0] > self.address_after and (self.ip6 if ipv6 else self.ip4)
+                return json.dumps([{"addr_info": [{"scope": "global", "local": "192.0.2.1"}]}] if ready else [])
             return self.fake(*args)
-        states = []
+
         self.run_mock.side_effect = fake
-        with (patch.object(live, "IWD", self.root), patch.object(live.time, "sleep"),
-              patch("builtins.input", side_effect=answers), patch.object(live.getpass, "getpass", side_effect=passwords)):
+        prompt_times, password_times = [], []
+        input_answers = iter(answers)
+        secrets = iter(passwords)
+
+        def ask(_):
+            prompt_times.append(clock[0])
+            return next(input_answers)
+
+        def secret(_):
+            password_times.append(clock[0])
+            return next(secrets)
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with (patch.object(live, "IWD", self.root), patch.object(live.time, "sleep", side_effect=sleep),
+              patch.object(live.time, "monotonic", side_effect=lambda: clock[0]), patch.object(live, "bus_call", side_effect=bus),
+              patch("builtins.input", side_effect=ask), patch.object(live.getpass, "getpass", side_effect=secret)):
             live.wifi()
-        return connects
+        self.prompt_times, self.password_times = prompt_times, password_times
+        self.bus_calls = calls
+        self.route_checks = attempt[0]
+        return connect_calls
 
     def test_wrong_password(self):
-        connects = self.choose_wifi(["1", ""], "nevernyj", listing=f" {SSID} psk -3700")
-        self.assertEqual(connects, [("iwctl", "--dont-ask", "--", "station", "wlan0", "connect", SSID)] * 2)
+        connects = self.choose_wifi(["1", ""], "nevernyj", listing=[(SSID, "psk", -37)], outcomes=["Failed", "NoAgent"])
+        self.assertEqual(len(connects), 2)
         self.assertIn("-37 дБм", self.out.getvalue())
         self.assertIn("Проверь пароль", self.out.getvalue())
-        self.assertEqual([p.name for p in self.root.iterdir()], ["efivars"])       # иначе iwd стучался бы снова и снова
-        # iwd держит отвергнутый пароль в памяти: следующий, верный, он проверил бы старым. Удалённой записи для этого мало.
-        self.assertEqual(self.run_mock.call_args_list[-1].args, ("systemctl", "restart", "iwd"))
+        self.assertEqual([p.name for p in self.root.iterdir()], ["efivars"])
+        # iwd держит отвергнутый пароль в памяти; удалённой записи для этого мало.
+        self.assertIn(("systemctl", "restart", "iwd"), [c.args for c in self.run_mock.call_args_list])
+
+    def test_wrong_then_correct(self):
+        connects = self.choose_wifi(["1", "1"], "nevernyj", "correctsecret",
+                                    listing=[(SSID, "psk", -37)], auto=False, outcomes=["Failed", "NoAgent", "ok"])
+        self.assertEqual(len(connects), 3)
+        self.assertIn("Проверь пароль", self.out.getvalue())
+        self.assertIn("Wi-Fi подключён", self.out.getvalue())
+        self.assertEqual(live.stored(SSID, "psk", self.root).read_text(), "[Security]\nPassphrase=correctsecret\n")
+        self.assertEqual(sum(call.args == ("systemctl", "restart", "iwd") for call in self.run_mock.call_args_list), 1)
 
     def test_password_is_not_shown(self):
-        # iwctl 3.12 одной командой спрашивает пароль, показывает его и бросает. Поэтому спрашиваем сами.
-        self.choose_wifi(["1", "1"], "short", " parol iz\\doma", listing=f" {SSID} psk -3700", active=SSID)
+        self.choose_wifi(["1", "1"], "short", " parol iz\\doma", listing=[(SSID, "psk", -37)], active=SSID)
         path = self.root / ("=" + SSID.encode().hex() + ".psk")
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(path.read_text(), "[Security]\nPassphrase=\\sparol iz\\\\doma\n")
         for word in ("от 8 до 63", "Wi-Fi подключён"):
             self.assertIn(word, self.out.getvalue())
-        self.assertNotIn("parol", self.out.getvalue() + str(self.run_mock.call_args_list))
+        self.assertNotIn("parol", self.out.getvalue() + str(self.run_mock.call_args_list) + str(self.bus_calls))
         self.assertIn("\npsk=\\sparol iz\\\\doma\n", live.profile(SSID, "psk", self.root))
         self.assertNotIn("hidden", live.profile(SSID, "psk", self.root))
 
     def test_open_wifi(self):
-        self.choose_wifi(["1"], listing=" Cafe open -40", active="Cafe")
+        self.choose_wifi(["1"], listing=[("Cafe", "open", -40)], active="Cafe")
         self.assertEqual([p.name for p in self.root.iterdir()], ["efivars"])
         self.assertIn("Wi-Fi подключён", self.out.getvalue())
 
     def test_waits_for_address(self):
-        asked = lambda: sum(call.args == ("ip", "route", "show", "default") for call in self.run_mock.call_args_list)  # noqa: E731
-        self.routes = [""] * 12 + ["default via 192.168.1.1 dev wlan0"]
-        self.choose_wifi(["1"], listing=" Cafe open -40", active="Cafe")
-        self.assertEqual(asked(), 13)
+        self.address_after = 12
+        self.choose_wifi(["1"], listing=[("Cafe", "open", -40)], active="Cafe")
+        self.assertEqual(self.route_checks, 13)
         self.assertIn("Wi-Fi подключён.\nЖду адрес от роутера", self.out.getvalue())
         self.assertNotIn("не дал адрес", self.out.getvalue())
-        self.routes = []
-        self.choose_wifi(["1"], listing=" Cafe open -40", active="Cafe")
-        self.assertEqual(asked(), 13 + 40)
-        self.assertIn("Роутер не дал адрес", self.out.getvalue())
         self.out.truncate(self.out.seek(0))
-        self.route6 = "default via fe80::1 dev wlan0"
-        self.choose_wifi(["1"], listing=" Cafe open -40", active="Cafe")
+        self.address_after = 100
+        self.choose_wifi(["1", ""], listing=[("Cafe", "open", -40)], active="Cafe")
+        self.assertIn("Роутер не дал адрес", self.out.getvalue())
+        self.assertNotIn("Проверь пароль", self.out.getvalue())
+        self.out.truncate(self.out.seek(0))
+        self.address_after = 0
+        self.route4 = self.ip4 = False
+        self.route6 = self.ip6 = True
+        self.choose_wifi(["1"], listing=[("Cafe", "open", -40)], active="Cafe")
         self.assertNotIn("не дал адрес", self.out.getvalue())
-        # Второй запуск: Wi-Fi уже подключён, а адреса ещё нет.
-        self.commands["iwctl station list"] = " wlan0 connected no"
-        self.run_mock.side_effect = lambda *args, **_: next(late) if args[0] == "ip" else self.fake(*args)
-        late = iter(["", "", "default via 192.168.1.1 dev wlan0"])
-        with patch.object(live.time, "sleep"):
-            live.wifi()
-        self.assertEqual(list(late), [])
 
     def test_hidden_wifi(self):
         name = SSID + "; $(id)"
@@ -194,8 +288,8 @@ class Live(unittest.TestCase):
             self.assertIn(word, self.out.getvalue())
         text = (self.root / ("=" + name.encode().hex() + ".psk")).read_text()
         self.assertEqual(text, "[Settings]\nHidden=true\n\n[Security]\nPassphrase=parol iz doma\n")
-        # Переезд в систему: без hidden=true NetworkManager такую сеть не ищет.
         self.assertIn("\nhidden=true\n", live.profile(name, "psk", self.root))
+        self.root.joinpath("=" + name.encode().hex() + ".psk").unlink()
         self.choose_wifi(["1", "Cafe"], "", active="Cafe")
         self.assertEqual((self.root / "Cafe.open").read_text(), "[Settings]\nHidden=true\n")
         self.assertIn("\nhidden=true\n", live.profile("Cafe", "open", self.root))
@@ -210,18 +304,108 @@ class Live(unittest.TestCase):
         self.assertEqual([p.name for p in self.root.iterdir()], ["efivars"])
 
     def test_cable_without_wifi(self):
-        self.commands.update({"iwctl station list": "", "ip": ""})
-        live.wifi()
-        self.assertIn("Не нашёл Wi-Fi", self.out.getvalue())
+        self.radio = False
+        self.choose_wifi([])
+        self.assertIn("Нет связи с сервером установки", self.out.getvalue())
         self.out.truncate(self.out.seek(0))
-        self.commands["ip"] = "default via 192.168.1.1 dev enp1s0"
-        live.wifi()
-        self.assertEqual(self.out.getvalue(), "")
+        self.cable = True
+        self.choose_wifi([])
+        self.assertNotIn("Wi-Fi", self.out.getvalue())
+        self.assertEqual(self.bus_calls, [])
+        self.radio = True
+        self.choose_wifi([])
+        self.assertEqual(self.bus_calls, [])
+
+    def test_cable_no_internet_wifi_available(self):
+        self.choose_wifi(["1"], listing=[("Cafe", "open", -40)], active="Cafe")
+        self.assertIn("1. Cafe", self.out.getvalue())
+
+    def test_install_report_ignores_disabled_wifi_when_online(self):
+        self.commands.update({"iwctl station list": "", "rfkill": "wlan unblocked blocked"})
+        self.assertEqual(live.main("report"), 0)
+        self.assertNotIn("Wi-Fi", self.out.getvalue())
+        self.out.truncate(self.out.seek(0))
+        self.assertEqual(live.main("check"), 0)
+        self.assertIn("Wi-Fi: не заработает", self.out.getvalue())
 
     def test_enterprise_wifi(self):
-        self.assertEqual(self.choose_wifi(["1", ""], listing="Office 8021x -30"), [])
+        self.assertEqual(self.choose_wifi(["1", ""], listing=[("Office", "8021x", -30)]), [])
         for word in ("кабель", "телефона по USB", "Моей сети нет в списке"):
             self.assertIn(word, self.out.getvalue())
+
+    def test_network_disappeared(self):
+        listing = [(SSID, "psk", -37)]
+        connects = self.choose_wifi(["1", ""], "correctpass", listing=listing, outcomes=["Failed"],
+                                    scans=[listing, []])
+        self.assertEqual(len(connects), 1)
+        self.assertIn("Сеть пропала", self.out.getvalue())
+        self.assertNotIn("Проверь пароль", self.out.getvalue())
+
+    def test_network_returned(self):
+        listing = [(SSID, "psk", -37)]
+        connects = self.choose_wifi(["1"], "correctpass", listing=listing, outcomes=["Failed", "ok"],
+                                    scans=[listing, [], listing], auto=False)
+        self.assertEqual(len(connects), 2)
+        self.assertEqual(connects[0], connects[1])
+        self.assertIn("Сеть снова видна. Пробую подключиться ещё раз.", self.out.getvalue())
+        self.assertIn("Wi-Fi подключён", self.out.getvalue())
+        self.assertNotIn("Проверь пароль", self.out.getvalue())
+
+    def test_return_after_handshake_needs_same_profile(self):
+        listing = [(SSID, "psk", -37)]
+        connects = self.choose_wifi(["1"], "correctpass", listing=listing, outcomes=["Failed", "NoAgent", "ok"],
+                                    scans=[listing, [], listing], auto=False)
+        self.assertEqual(len(connects), 3)
+        self.assertIn("Wi-Fi подключён", self.out.getvalue())
+        self.assertNotIn("Проверь пароль", self.out.getvalue())
+
+    def test_attempt_deadline(self):
+        listing = [(SSID, "psk", -37)]
+        self.choose_wifi(["1", ""], "correctpass", listing=listing, outcomes=["Failed", "NoAgent"],
+                         slowdown=5, auto=False)
+        # Одна попытка считается с ввода секрета до нового выбора, даже вместе с пересканированием.
+        self.assertLessEqual(self.prompt_times[-1] - self.password_times[0], 90)
+        self.assertTrue(all(call[-1] <= 22 for call in self.bus_calls))
+
+    def test_generic_and_no_agent_are_not_password_failure(self):
+        listing = [(SSID, "psk", -37)]
+        for outcomes in (["Failed", "Failed"], ["NoAgent", "NoAgent"], ["Busy", "Timeout"]):
+            self.choose_wifi(["1", ""], "correctpass", listing=listing, outcomes=outcomes)
+            self.assertIn("Не удалось подключиться", self.out.getvalue())
+            self.assertNotIn("Проверь пароль", self.out.getvalue())
+            self.out.truncate(self.out.seek(0))
+
+    def test_scan_error_is_not_disappearance(self):
+        listing = [(SSID, "psk", -37)]
+        self.choose_wifi(["1", ""], "correctpass", listing=listing, outcomes=["Failed", "Failed"],
+                         scans=[listing, "error", listing, listing])
+        self.assertNotIn("Сеть пропала", self.out.getvalue())
+        self.assertNotIn("Проверь пароль", self.out.getvalue())
+
+    def test_address_but_no_server(self):
+        self.online = False
+        self.choose_wifi(["1", ""], listing=[("Cafe", "open", -40)], active="Cafe")
+        self.assertIn("до сервера установки нет связи", self.out.getvalue())
+        self.assertNotIn("Роутер не дал адрес", self.out.getvalue())
+        self.assertNotIn("Проверь пароль", self.out.getvalue())
+
+    def test_address_retry_no_password(self):
+        self.address_after = 45
+        self.choose_wifi(["1", "r"], "correctpass", listing=[(SSID, "psk", -37)], active=SSID)
+        self.assertIn("Роутер не дал адрес", self.out.getvalue())
+        self.assertIn("Проверяю связь с сервером установки", self.out.getvalue())
+        self.assertEqual(live.stored(SSID, "psk", self.root).read_text(), "[Security]\nPassphrase=correctpass\n")
+
+    def test_bus_error_name_not_message(self):
+        with patch.object(live.socket, "socket") as sock, patch.object(subprocess, "run") as child:
+            sock.return_value.recv.return_value = b"BUSERROR=net.connman.iwd.NoAgent"
+            child.return_value = subprocess.CompletedProcess([], 1, "", "wrong text, not an error name")
+            self.assertEqual(live.bus_call(self.station, self.service + "Network", "Connect"), (None, "NoAgent"))
+            sock.return_value.recv.side_effect = OSError
+            self.assertEqual(live.bus_call(self.station, self.service + "Network", "Connect"), (None, "unknown"))
+            self.assertIn("--json=short", child.call_args.args[0])
+            self.assertIn("NOTIFY_SOCKET", child.call_args.kwargs["env"])
+            self.assertNotIn("wrong text", self.out.getvalue())
 
     def test_empty_disk(self):
         self.commands["lsblk"] = json.dumps({"blockdevices": [DISK]})
