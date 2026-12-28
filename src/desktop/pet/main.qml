@@ -289,11 +289,15 @@ PlasmoidItem {
             small: root.small
             visible: !above.visible
         }
+        OverlayPosition {
+            id: position
+            desk: here
+        }
         LayerGate {
             id: layerGate
-            busy: root.busy && !root.small && !!place.Window.window
+            busy: root.busy && !root.small && position.ready
             important: root.ring || !!root.hearing
-            overlay: Qt.rect(place.Screen.virtualX + above.at.x, place.Screen.virtualY + above.at.y, here.width, here.height)
+            overlay: position.globalRect
             roles: ({ app: TaskManager.AbstractTasksModel.AppId, launcher: TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon,
                       window: TaskManager.AbstractTasksModel.IsWindow, minimized: TaskManager.AbstractTasksModel.IsMinimized,
                       geometry: TaskManager.AbstractTasksModel.Geometry })
@@ -313,11 +317,10 @@ PlasmoidItem {
         Window {
             id: above
 
-            readonly property point at: place.parent && (visible || root.busy)
-                ? place.parent.mapToItem(null, place.x + here.x, place.y + here.y) : Qt.point(0, 0)
+            readonly property point at: position.margin
 
             screen: (place.Window.window as Window)?.screen ?? null
-            visible: layerGate.raised
+            visible: position.ready && layerGate.raised
             width: here.width
             height: here.height
             color: "transparent"
