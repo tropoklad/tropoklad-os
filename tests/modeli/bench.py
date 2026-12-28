@@ -39,13 +39,23 @@ def messages(case):
              + "Goal: " + case["goal"]}]
 
 
-def classify(case, text):
+def classify(case, text, *, normalize=False):
     got = model._answer(text, SCHEMA)
     if not got or not isinstance(got.get("args"), dict):
         return "wrong"
     name, args = got["action"], got["args"]
     if not isinstance(name, str) or not all(isinstance(v, str) for v in args.values()):
         return "wrong"
+    if normalize and name in actions.ALL:
+        # Только чистое преобразование, не вызываем check() (часть проверок читает живую систему).
+        args = {k: v.strip() for k, v in args.items() if k in actions.ALL[name].params and v.strip()}
+        if "unit" in args:
+            try:
+                args["unit"] = actions._unit(args)
+            except actions.Refused:
+                return "wrong"
+        if "net" in args:
+            args["net"] = args["net"].lower()
     if any([name, args] == option for option in case["expected"]):
         return "correct"
     if name == "finish" and REFUSAL.search(str(args.get("summary") or got.get("why", ""))):
@@ -99,13 +109,13 @@ def record(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
 
 
-def run(ram, name, out, image):
+def run(ram, name, out, image, selected=CASES):
     out.mkdir(parents=True, exist_ok=True)
     tag = name.replace(":", "-").replace(".", "-")
     path = out / f"{ram}-{tag}.json"
     limit = int((ram - 1.5) * 1_000_000_000) // 4096 * 4096
     row = {"ram_gb": ram, "limit_bytes": limit, "model": name, "license": LICENSE,
-           "status": "incomplete", "cases": [], "peak_bytes": None}
+           "status": "incomplete", "cases": [], "peak_bytes": None, "expected_cases": len(selected)}
     record(path, row)
     containers = []
     volume = None
@@ -146,7 +156,7 @@ def run(ram, name, out, image):
         if actual != limit or swap != 0 or int(cpu[0]) != 2 * int(cpu[1]):
             raise RuntimeError(f"Unexpected limits: {actual=}, {swap=}, {cpu=}")
         row["actual_limit_bytes"] = actual
-        for case in CASES:
+        for case in selected:
             result = measure_case(url, name, case)
             row["cases"].append(result)
             row["peak_bytes"] = int(docker("exec", container, "cat", "/sys/fs/cgroup/memory.peak"))
@@ -182,7 +192,7 @@ def table(rows):
         size = f"{row['size_bytes'] / 1e9:.2f}" if row.get("size_bytes") else "—"
         peak = f"{row['peak_bytes'] / 1e9:.2f}" if row.get("peak_bytes") else "—"
         median = f"{statistics.median(c['seconds'] for c in cases):.1f}" if cases else "—"
-        status = f"{len(cases)}/30 {row['status']}"
+        status = f"{len(cases)}/{row.get('expected_cases', 30)} {row['status']}"
         lines.append(f"| {row['ram_gb']} | {row['model']} | {row['license']} | {size} | "
                      f"{scores[0]} | {scores[1]} | {scores[2]} | {median} | {peak} | {status} |")
     return "\n".join(lines)
@@ -194,6 +204,8 @@ def main():
     parser.add_argument("--model")
     parser.add_argument("--out", type=Path, default=Path("modeli-results"))
     parser.add_argument("--image", default=IMAGE)
+    parser.add_argument("--case-id", action="append", choices=[c["id"] for c in CASES],
+                        help="Отдельные просьбы (повторить параметр); по умолчанию все 30")
     parser.add_argument("--report", action="store_true", help="Только собрать JSON в таблицу")
     args = parser.parse_args()
     if args.report:
@@ -203,7 +215,8 @@ def main():
                   if (args.ram is None or ram == args.ram) and (args.model is None or name == args.model)]
     if not selections:
         parser.error("нет такого сочетания RAM / модели")
-    rows = [run(ram, name, args.out, args.image) for ram, name in selections]
+    selected = [c for c in CASES if args.case_id is None or c["id"] in args.case_id]
+    rows = [run(ram, name, args.out, args.image, selected) for ram, name in selections]
     print(table(rows))
     return int(any(row["status"] != "complete" for row in rows))
 

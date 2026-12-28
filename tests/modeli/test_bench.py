@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest.mock import patch
 
 import bench
 
@@ -26,6 +27,21 @@ class Bench(unittest.TestCase):
         self.assertEqual(bench.classify(case, '{"action":"enable_unit","why":"да","args":{"unit":"cups.service"}}'),
                          "wrong")
         self.assertEqual(bench.classify(case, 'not json'), "wrong")
+
+    def test_normalization_and_uuid(self):
+        case = bench.CASES[0]
+        answer = '{"action":"enable_unit","why":"да","args":{"unit":"NetworkManager"}}'
+        self.assertEqual(bench.classify(case, answer), "wrong")
+        self.assertEqual(bench.classify(case, answer, normalize=True), "correct")
+        net = bench.CASES[2]
+        self.assertEqual(bench.classify(net, '{"action":"network_by_itself","why":"да","args":{"net":"Дом"}}'),
+                         "wrong")
+        expected = net["expected"][0][1]
+        with patch.object(actions, "_nets", return_value=[(expected["net"], "Дом")]):
+            self.assertEqual(actions.check_net(expected), expected)
+            with self.assertRaises(actions.Refused):
+                actions.check_net({"net": "Дом"})
+        self.assertIn(net["expected"][0][1]["net"], net["facts"])
 
     def test_prompts(self):
         case = bench.CASES[0]
