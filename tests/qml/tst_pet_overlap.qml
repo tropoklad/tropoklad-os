@@ -12,7 +12,7 @@ Item {
     property int openedModels: 0
     property int closedModels: 0
     property int reads: 0
-    readonly property string answer: ("Проверка длинного ответа, перенос слов и прокрутка. ".repeat(24)
+    readonly property string answer: ("Проверка длинного ответа, перенос слов и прокрутка. ".repeat(60)
         + "Эти последние слова должны быть видны полностью.")
 
     function own(box, minimized = false) {
