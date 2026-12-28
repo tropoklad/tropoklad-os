@@ -50,6 +50,9 @@ def begin(undoing=''):
 
 
 def explain(output):
+    # Это шум systemd, а не причина отказа pacman. Остальные строки по-прежнему проверяем.
+    errors = '\n'.join(line for line in output.splitlines()
+                       if not re.search(r'failed to connect to (?:audit log|system scope bus)', line, re.I))
     for pattern, message in (
         (r'unknown (public )?key|unknown trust|key .* is not known|key .* (is unknown|could not be looked up|is not in keyring)',
          'Неизвестный ключ подписи. Проверь дату и обнови ключи archlinux-keyring перед полным обновлением.'),
@@ -67,7 +70,7 @@ def explain(output):
          'Зеркало Arch не отвечает. Повтори позже или выбери другое зеркало.'),
         (r'unable to lock database', BUSY),
     ):
-        if re.search(pattern, output, re.I):
+        if re.search(pattern, errors, re.I):
             return message + '\n' + output
     return output
 
@@ -196,7 +199,7 @@ def advisories(since):
     notes = []
     foreign = None
     for item in feed.iter('item'):
-        title = ' '.join(item.findtext('title', '').split())
+        title = ' '.join(item.findtext('title', '')[:300].split())
         link = item.findtext('link', '').strip()
         if not link.startswith('https://archlinux.org/') or re.search(r'\bmanual intervention\b', title, re.I):
             continue
@@ -206,7 +209,8 @@ def advisories(since):
                     continue
                 if foreign is None:
                     result = sh('pacman', '-Qm', errors=False)
-                    foreign = result.ok and bool(result.out.strip())
+                    foreign = result.ok and any(line.split()[0] not in {'tropoklad', 'tropoklad-voice'}
+                                                for line in result.out.splitlines() if line.strip())
             except (OSError, TypeError, ValueError, OverflowError):
                 continue
             if foreign:
@@ -231,6 +235,8 @@ def advisories(since):
 def hook_failures(output):
     """Код pacman 0 не значит, что каждый шаг настройки прошёл."""
     steps = []
+    boot = False
+    modules = False
     step = ''
     for line in output.splitlines():
         # Убираем управляющие коды терминала, но сохраняем имя шага.
@@ -241,14 +247,26 @@ def hook_failures(output):
             step = match[1].removesuffix('...').strip()
         if re.match(r'^(?:error:\s*)?command failed to execute correctly', line, re.I):
             what = step or 'неизвестный шаг'
-            if what == 'Loading new kernel modules':
-                what = 'загрузка новых модулей ядра (Loading new kernel modules)'
+            if re.search(r'\b(?:initcpios?|mkinitcpio|initramfs|boot[ -]?loader|grub(?:-mkconfig|-install)?|'
+                         r'systemd-boot|bootctl|dracut)\b', what, re.I):
+                boot = True
+            if re.search(r'\b(?:kernel modules|modules of the kernel)\b', what, re.I):
+                modules = True
+                if what == 'Loading new kernel modules':
+                    what = 'загрузка новых модулей ядра (Loading new kernel modules)'
             if what not in steps:
                 steps.append(what)
     if not steps:
-        return ''
-    return ('Не завершились шаги настройки: ' + '; '.join(steps) +
-            '. Перезагрузи компьютер, затем проверь, всё ли работает.')
+        return False, ''
+    details = 'Не завершились шаги настройки: ' + '; '.join(steps) + '.'
+    if boot:
+        # Не утверждаем, что отменили: engine сообщает об этом только после успешного возврата.
+        return True, 'Образ загрузки не собрался. ' + details
+    if modules:
+        details += ' Перезагрузи компьютер, затем проверь, всё ли работает.'
+    else:
+        details += ' Проверь, всё ли работает.'
+    return False, details
 
 
 def ignored():

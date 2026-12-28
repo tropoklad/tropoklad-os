@@ -122,10 +122,10 @@ def run(screen: agent.Screen) -> dict:
             lines.append(f"Улучшение не поставил: {e}")
     n = updates()
     if n and auto and conf["update"]:
+        notices = ""
         try:
             plan, _, _ = games.prepare()
-            if notices := upgrade.advisories(plan.since):
-                lines.append(notices)
+            notices = upgrade.advisories(plan.since)
             if upgrade.news(plan.since):
                 lines.append("Arch просит ручного вмешательства. Проверь новости через tropo update.")
             else:
@@ -134,10 +134,12 @@ def run(screen: agent.Screen) -> dict:
                              "Обновление не прижилось. " + " ".join(done.text.splitlines()[:2]))
         except (TropoError, ValueError, OSError, Refused) as error:
             lines.append(f"Обновление отложено. {error}")
+        if notices:
+            lines.append(notices)
     elif n:
+        lines.append(f"Обновлений: {n}. Поставить: tropo update")
         if notices := upgrade.advisories(upgrade.last_update()):
             lines.append(notices)
-        lines.append(f"Обновлений: {n}. Поставить: tropo update")
     check = selfupdate.update()
     if not check.ok:
         lines.append(check.out)

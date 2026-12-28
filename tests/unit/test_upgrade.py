@@ -207,12 +207,27 @@ class Upgrade(unittest.TestCase):
     def test_gcc_news_only_foreign_packages(self):
         from tropo import upgrade
 
-        for foreign in ('', 'local-driver 1-1'):
+        for foreign, expected in (('', False), ('tropoklad 0.2.2-1', False),
+                                  ('tropoklad 0.2.2-1\ntropoklad-voice 1-1', False),
+                                  ('local-driver 1-1', True),
+                                  ('tropoklad 0.2.2-1\nlocal-driver 1-1', True)):
             self._arch_local('3.134-1', 1, foreign=foreign)
             with patch.object(upgrade, 'urlopen', return_value=io.BytesIO(self._arch_news_feed())):
                 text = upgrade.advisories(0)
-            self.assertEqual('gcc-libs' in text, bool(foreign))
+            self.assertEqual('gcc-libs' in text, expected)
             self.assertNotIn('сертификатах', text)
+
+    def test_advisories_long_title(self):
+        from tropo import upgrade
+
+        self._arch_local('3.130-1', -1)
+        data = (f'<rss><channel><item><title>prevent {"a" * 30000}</title>'
+                '<link>https://archlinux.org/news/long/</link></item></channel></rss>').encode()
+        with patch.object(upgrade, 'urlopen', return_value=io.BytesIO(data)):
+            start = time.monotonic()
+            self.assertEqual(upgrade.advisories(0), '')
+            self.assertLess(time.monotonic() - start, 1)
+        self.assertFalse(any(c.args[:1] == ('vercmp',) for c in self.pac.call_args_list))
 
     def test_nonblocking_advisories_when_rss_unavailable(self):
         from tropo import upgrade
@@ -249,10 +264,13 @@ class Upgrade(unittest.TestCase):
                 if manual:
                     apply.assert_not_called()
                     self.assertIn('Arch просит ручного вмешательства', text)
+                    self.assertTrue(report['lines'][0].startswith('Arch просит ручного вмешательства'))
                 else:
                     apply.assert_called_once_with([('update_system', {})], 'обновление', 'ежедневное обновление',
                                                   daily.AUTHOR, plan=self.plan)
                     self.assertIn('Обновил пакеты: 2', text)
+                    self.assertTrue(report['lines'][0].startswith('Обновил пакеты: 2'))
+                    self.assertIn('дыру в сертификатах', report['lines'][1])
                     self.assertNotIn('Arch просит ручного вмешательства', text)
 
     def test_advice_before_question(self):
@@ -272,15 +290,22 @@ class Upgrade(unittest.TestCase):
                'System has not been booted with systemd as init system (PID 1). Can\'t operate.\n'
                'Failed to connect to system scope bus via local transport: Host is down\n'
                'error: command failed to execute correctly\n(16/26) Rebuilding certificate stores...\n')
-        text = upgrade.hook_failures(raw)
+        boot, text = upgrade.hook_failures(raw)
+        self.assertFalse(boot)
         self.assertIn('Loading new kernel modules', text)
         self.assertIn('Перезагрузи компьютер', text)
         self.assertNotIn('Rebuilding certificate stores', text)
-        self.assertEqual(upgrade.hook_failures('(16/26) Rebuilding certificate stores...\n'), '')
+        self.assertEqual(upgrade.hook_failures('(16/26) Rebuilding certificate stores...\n'), (False, ''))
         for line in ('Failed to connect to audit log, ignoring: Invalid argument',
-                     'Failed to connect to system scope bus via local transport: Host is down'):
+                     'Failed to connect to system scope bus via local transport: Host is down',
+                     'Failed to connect to system scope bus via local transport: Connection refused',
+                     'Failed to connect to audit log, ignoring: Connection refused'):
             self.assertEqual(upgrade.explain(line), line)
         self.assertTrue(upgrade.explain('error: Failed to connect to mirror.example').startswith('Зеркало Arch'))
+        raw = ('Failed to connect to system scope bus via local transport: Connection refused\n'
+               'error: failed retrieving file: Connection refused')
+        self.assertTrue(upgrade.explain(raw).startswith('Зеркало Arch'))
+        self.assertIn(raw, upgrade.explain(raw))
 
     def test_pacman_success_with_failed_hook(self):
         from tropo import actions, journal
@@ -305,6 +330,50 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(journal.get(done.id)['status'], 'done')
         self.snap.revert.assert_not_called()
         self.snap.rollback.assert_not_called()
+
+    def test_boot_hook_failure_reverts(self):
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        err = 'error: command failed to execute correctly\n'
+        module = '(1/3) Loading new kernel modules...\n' + err
+        for step in ('Updating linux initcpios', 'Running mkinitcpio', 'Building initramfs',
+                     'Updating GRUB bootloader', 'Updating systemd-boot'):
+            with self.subTest(step=step):
+                raw = module + f'(2/3) {step}...\n' + err + '(3/3) Rebuilding certificate stores...\n'
+                boot, text = upgrade.hook_failures(raw)
+                self.assertTrue(boot)
+                self.assertIn(step, text)
+                self.assertNotIn('Перезагрузи', text)
+                with patch.object(actions, 'sh', return_value=Done(0, raw)):
+                    result = actions._pacman('-Syyu')
+                self.assertFalse(result.ok)
+                self.assertIn('Образ загрузки не собрался', result.out)
+                self.assertNotIn('Вернул', result.out)  # возврат ещё не произошёл
+        self.snap.revert.reset_mock()
+        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+            done = self.apply()
+        self.assertFalse(done.ok)
+        self.assertIn('Образ загрузки не собрался', done.text)
+        self.assertIn('Вернул файлы как были', done.text)
+        self.assertNotIn('Перезагрузи', done.text)
+        self.assertEqual(journal.get(done.id)['status'], 'reverted')
+        self.snap.revert.assert_called_once_with(10, 11)
+
+    def test_other_hook_failure_does_not_revert_or_reboot(self):
+        from tropo import actions, journal
+        from tropo.base import Done
+
+        raw = ('(1/2) Rebuilding certificate stores...\nerror: command failed to execute correctly\n'
+               '(2/2) Updating font cache...\n')
+        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertIn('Rebuilding certificate stores', done.text)
+        self.assertIn('Проверь, всё ли работает', done.text)
+        self.assertNotIn('Перезагрузи', done.text)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.snap.revert.assert_not_called()
 
     def test_service_fell_while_files_were_replaced(self):
         """Служба упёрлась в предел запусков, пока pacman менял её файлы: поднимаем. Не поднялась, значит сломана."""
