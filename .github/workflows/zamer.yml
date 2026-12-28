@@ -1,0 +1,55 @@
+name: Замерщик Windows
+on:
+  pull_request:
+    paths:
+      - "windows/tools/zamer/**"
+      - ".github/workflows/zamer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zamer-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  zamer:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows/tools/zamer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Проверки Job Object
+        run: cargo +stable test --locked --features test-fixture -- --test-threads=1
+      - name: Собрать замерщик
+        run: cargo +stable build --release --locked --bin zamer
+      - name: Собрать оригинальный Tropo.exe
+        working-directory: windows
+        run: dotnet build -c Release
+      - name: Замеры Блокнота и Тропо
+        run: |
+          $zamer = "$PWD\target\release\zamer.exe"
+          $notepad = "$env:SystemRoot\System32\notepad.exe"
+          $tropo = (Resolve-Path "..\..\terminal\bin\Release\net48\Tropo.exe").Path
+          $notepadRows = & $zamer --yadra 2 --pamyat 4096 --raz 5 --okno --timeout-ms 12000 -- $notepad
+          $notepadExit = $LASTEXITCODE
+          $tropoRows = & $zamer --yadra 2 --pamyat 4096 --raz 5 --timeout-ms 12000 -- $tropo --version
+          $tropoExit = $LASTEXITCODE
+          "### Блокнот (до первого окна)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $notepadRows | Write-Output
+          ('```text', $notepadRows, '```') | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "### Tropo.exe --version" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $tropoRows | Write-Output
+          ('```text', $tropoRows, '```') | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($notepadExit -ne 0 -or $tropoExit -ne 0) { throw "Не все замеры успешны: Блокнот $notepadExit, Тропо $tropoExit. См. таблицы." }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zamer-windows
+          path: windows/tools/zamer/target/release/zamer.exe
+          if-no-files-found: error
