@@ -1,0 +1,24 @@
+name: Windows Rust
+on:
+  push:
+    paths: ['windows-rust/**', '.github/workflows/windows-rust.yml']
+  pull_request:
+    paths: ['windows-rust/**', '.github/workflows/windows-rust.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows-rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked
+      - run: cargo +stable build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tropo-rust-windows
+          path: windows-rust/target/release/tropo-rust.exe
