@@ -27,4 +27,4 @@
     bash -n tests/obnovlenie/run.sh tests/obnovlenie/container.sh
     PYTHONPATH=src python3 -m unittest discover tests/obnovlenie -v
 
-Фактические результаты от 28.12.2026: [RESULTS.md](RESULTS.md) и [события из журналов](events-2026-12-28.txt). Предварительный расчёт метаданных и ограничения первого облачного окружения: [PRELIMINARY.md](PRELIMINARY.md). Для воспроизведения подтверждённого запуска используйте `CONTAINER_ENGINE=podman bash tests/obnovlenie/run.sh 2026-12-28` (после публикации дневного ALA конечная точка станет фиксированным архивом вместо актуального зеркала на день CI).
+Фактические результаты от 28.12.2026: [RESULTS.md](RESULTS.md) и [события из журналов](events-2026-12-28.txt). Для воспроизведения подтверждённого запуска используйте `CONTAINER_ENGINE=podman bash tests/obnovlenie/run.sh 2026-12-28` (после публикации дневного ALA конечная точка станет фиксированным архивом вместо актуального зеркала на день CI).

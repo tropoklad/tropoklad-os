@@ -213,8 +213,3 @@
 2026-12-28T03:06:19.4529794Z 
 2026-12-28T03:06:19.4530154Z Снимки Arch, логи и списки пакетов сохранены в папке результатов. Загрузка, смена ядра, Btrfs/GRUB, реальные службы, KDE и оборудование контейнером не проверяются.
 2026-12-28T03:06:19.4662004Z Результаты: /home/runner/work/_temp/tropo-upgrade-results
-2026-12-28T03:06:19.4713083Z ##[group]Run if [ -f "$RUNNER_TEMP/tropo-upgrade-results/table.md" ]; then
-2026-12-28T03:06:19.4713513Z [36;1mif [ -f "$RUNNER_TEMP/tropo-upgrade-results/table.md" ]; then[0m
-2026-12-28T03:06:19.4713948Z [36;1m  cat "$RUNNER_TEMP/tropo-upgrade-results/table.md" >> "$GITHUB_STEP_SUMMARY"[0m
-2026-12-28T03:06:19.4714290Z [36;1mfi[0m
-2026-12-28T03:06:19.4746936Z shell: /usr/bin/bash -e {0}
