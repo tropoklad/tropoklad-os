@@ -63,6 +63,7 @@ static class Win
     public static Bitmap? Draw(Pane pane)
     {
         if (!GetWindowRect(pane.Handle, out Box all) || GetDpiForWindow(pane.Handle) is var dpi && GetDpiForMonitor(MonitorFromWindow(pane.Handle, 2), 0, out int real, out _) == 0 && dpi != real) return null;
+        if (!PicturePolicy.CanDraw(all.Right - all.Left, all.Bottom - all.Top)) return null;
         using var whole = new Bitmap(all.Right - all.Left, all.Bottom - all.Top, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
         using (Graphics canvas = Graphics.FromImage(whole))
         {

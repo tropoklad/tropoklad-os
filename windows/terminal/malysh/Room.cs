@@ -244,7 +244,7 @@ sealed class Room : IRoom
 
     // ---------- глаза
 
-    public View Look()
+    public View Look(bool allowPicture, IntPtr pictureWindow, View? failedPicture)
     {
         if (_exe != "") Wait(450);   // программа отвечает на нажатие не сразу
         if (Main() is not { } main)
@@ -255,15 +255,21 @@ sealed class Room : IRoom
         Front();
         // Меню и выпавшие списки это отдельные окна поверх главного.
         List<Pane> panes = Mine(), seen = panes.TakeWhile(p => p.Handle != main.Handle).Take(3).Append(main).ToList();
-        var view = new View { Exe = _exe, Title = main.Title, Area = Rectangle.Intersect(seen.Select(p => p.Box).Aggregate(Rectangle.Union), Screen) };
+        var view = new View { Exe = _exe, Title = main.Title, Window = main.Handle, Area = Rectangle.Intersect(seen.Select(p => p.Box).Aggregate(Rectangle.Union), Screen) };
         bool[] whole = { true };
         view.Things = Run(() => seen.SelectMany(p => Read(p, view.Area, whole)).OrderBy(t => t.Password ? 0 : 1).Take(Most).ToList());   // пароль не должен потеряться за концом списка
         // Рядом с паролем снимок не делаем вовсе. Окно не дочитали: пароля могли и не заметить.
-        if (whole[0] && view.Area.Width > 0 && view.Area.Height > 0 && !view.Things.Any(t => t.Password)) view.Picture = Picture(view.Area, seen);
+        PicturePolicy.Capture(view, allowPicture, pictureWindow != IntPtr.Zero && main.Handle == pictureWindow, failedPicture, whole[0], () =>
+        {
+            // Отказ GDI+ (включая нехватку памяти) не должен ронять работу по списку.
+            try { return Picture(view.Area, seen); }
+            catch (Exception e) when (e is ExternalException or ArgumentException or InvalidOperationException or OutOfMemoryException or NotSupportedException)
+            { return new byte[0]; }
+        });
         return view;
     }
 
-    static readonly string[] Kinds = Permit.Pressable.Concat(new[] { "Text", "StatusBar", "Header" }).ToArray();
+    static readonly string[] Kinds = Permit.Pressable.Concat(new[] { "Text", "StatusBar", "Header", "TitleBar" }).ToArray();
 
     static readonly Lazy<Condition> Worth = new(() => new AndCondition(
         new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
@@ -282,13 +288,27 @@ sealed class Room : IRoom
             // Поле пароля ищем отдельно: в длинном списке оно могло бы не поместиться.
             if (window.FindFirst(TreeScope.Descendants, Hidden) is { } password) found.Add(new Live(password, pane.Exe));
             using (cache.Activate())
-                foreach (AutomationElement element in window.FindAll(TreeScope.Descendants, Worth.Value))
+            {
+                AutomationElementCollection elements = window.FindAll(TreeScope.Descendants, Worth.Value);
+                // Берём заголовок из того же кэша, второго обхода UI Automation нет.
+                Rectangle titleBox = Rectangle.Empty;
+                foreach (AutomationElement element in elements)
+                    if (element.Cached.ControlType == ControlType.TitleBar && element.Cached.BoundingRectangle is System.Windows.Rect r
+                        && !r.IsEmpty && !double.IsInfinity(r.Width) && !double.IsInfinity(r.Height))
+                    {
+                        titleBox = new((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height);
+                        break;
+                    }
+                foreach (AutomationElement element in elements)
                 {
+                    if (element.Cached.ControlType == ControlType.TitleBar) continue;
                     // Список полон, но поле с паролем на виду ищем до конца.
                     if (found.Count >= Most && !Permit.Private((element.Cached.ControlType?.ProgrammaticName ?? "").Replace("ControlType.", ""), element.Cached.Name ?? "")) continue;
                     var thing = new Live(element, pane.Exe, cached: true);
+                    thing.TitleBar = !titleBox.IsEmpty && titleBox.Contains(thing.Box);
                     if (thing.Box.Width > 1 && thing.Box.Height > 1 && thing.Box.IntersectsWith(area)) found.Add(thing);
                 }
+            }
         }
         catch (Exception e) when (Gone(e)) { whole[0] = false; }   // окно закрылось, пока читали: увидим в следующий раз
         return found;

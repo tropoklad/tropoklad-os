@@ -12,6 +12,10 @@ sealed class FakeRoom : IRoom
     public const string Note = @"C:\Windows\notepad.exe", Chrome = @"C:\Program Files\Google\chrome.exe";
 
     public string Exe = "";
+    public IntPtr Window = new(1);
+    public Rectangle Area = new(0, 0, 1000, 1000);
+    public bool FailPicture, Incomplete;
+    public int Captures;
     public List<Thing> Things = new();
     public readonly List<string> Did = new();
     public readonly Queue<bool> Answers = new();
@@ -22,12 +26,23 @@ sealed class FakeRoom : IRoom
     public long Copied() => Copies;
     /// <summary>Что меняется на экране после нажатия.</summary>
     public Action<string>? After;
+    public Action<View>? AfterLook;
     public string Touch = "-";
 
     public static Thing T(string kind, string name, string text = "", string exe = Note, bool password = false, int y = 100) => new(exe, kind, "", name, new Rectangle(100, y, 80, 30), password) { Text = text };
 
     public Rectangle Screen => new(0, 0, 1920, 1080);
-    public View Look() => new() { Exe = Exe, Title = "Окно", Things = Things.ToList(), Area = new Rectangle(0, 0, 1000, 1000), Picture = Exe == "" ? new byte[0] : new byte[] { 1, 2, 3 }, Open = new[] { "notepad", "chrome" } };
+    public View Look(bool allowPicture, IntPtr pictureWindow, View? failedPicture)
+    {
+        var view = new View { Exe = Exe, Title = "Окно", Window = Exe == "" ? IntPtr.Zero : Window, Things = Things.ToList(), Area = Area, Open = new[] { "notepad", "chrome" } };
+        PicturePolicy.Capture(view, allowPicture, pictureWindow != IntPtr.Zero && pictureWindow == view.Window, failedPicture, !Incomplete, () =>
+        {
+            Captures++;
+            return FailPicture ? new byte[0] : new byte[] { 1, 2, 3 };
+        });
+        AfterLook?.Invoke(view);
+        return view;
+    }
     /// <summary>Программы компьютера понарошку. Пусто: открывается всё.</summary>
     public Apps? Shelf;
     public Result Start(string app)
@@ -444,16 +459,19 @@ static class MalyshTests
 
         // ---------- работа
 
-        (Result Result, FakeRoom Room, List<string> Talk) Work(FakeRoom room, string task, params Reply[] replies)
+        (Result Result, FakeRoom Room, List<string> Talk, List<string> Tools) Work(FakeRoom room, string task, params Reply[] replies)
         {
             var script = new Queue<Reply>(replies);
             var talk = new List<string>();
-            Result result = new Work(room, (messages, _) =>
+            var toolSets = new List<string>();
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            Result result = new Work(room, (messages, tools) =>
             {
-                talk.Add(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(messages.ToArray()));
+                talk.Add(json.Serialize(messages.ToArray()));
+                toolSets.Add(json.Serialize(tools));
                 return script.Count > 0 ? script.Dequeue() : Say(Do("human", ("why", "сценарий кончился")));
             }, _ => { }).Run(task);
-            return (result, room, talk);
+            return (result, room, talk, toolSets);
         }
 
         FakeRoom Calculator()
@@ -648,20 +666,164 @@ static class MalyshTests
             Has("ничего не выделено", w.Talk[1]);
         });
 
-        check("агент: модель без картинок работает по списку", () =>
+        check("агент: снимки по необходимости, координаты только после снимка", () =>
+        {
+            var room = new FakeRoom { Exe = FakeRoom.Note, Things = new() {
+                FakeRoom.T("Button", "Один"), FakeRoom.T("Button", "Два"), FakeRoom.T("Button", "Три") } };
+            var w = Work(room, "посмотри", Say(Do("click_at", ("x", 500), ("y", 500), ("what", "Другое"))),
+                Say(Do("picture")), Say(Do("human", ("why", "готово"))));
+            Same(0, w.Room.Did.Count);
+            No("image_url", w.Talk[0]);
+            Has("снимка нет", w.Talk[1]);
+            Has("image_url", w.Talk[2]);
+            Same(false, PicturePolicy.CanDraw(7680, 4320));
+            Same(true, PicturePolicy.CanDraw(3840, 2160));
+            Same(false, PicturePolicy.CanDraw(int.MaxValue, int.MaxValue));
+            var password = new View { Exe = FakeRoom.Note, Area = new Rectangle(0, 0, 1000, 1000),
+                Things = new() { FakeRoom.T("Edit", "Пароль", password: true) } };
+            Same(false, PicturePolicy.PictureWanted(password, true, true));
+        });
+
+        check("агент: кнопки заголовка не заменяют снимок", () =>
+        {
+            var view = new View { Exe = FakeRoom.Note, Area = new Rectangle(0, 0, 1000, 1000), Things = new() {
+                FakeRoom.T("Button", "Свернуть"), FakeRoom.T("Button", "Развернуть"), FakeRoom.T("Button", "Закрыть"),
+                new Thing(FakeRoom.Note, "Button", "", "Ещё", new Rectangle(1, 1, 20, 20)) { TitleBar = true },
+                new Thing(FakeRoom.Note, "Button", "", "Меню окна", new Rectangle(21, 1, 20, 20)) { TitleBar = true },
+                new Thing(FakeRoom.Note, "Button", "", "Справка окна", new Rectangle(41, 1, 20, 20)) { TitleBar = true } } };
+            Same(true, PicturePolicy.PictureWanted(view, true, false));
+            view.Things.AddRange(new[] { FakeRoom.T("Button", "Один"), FakeRoom.T("Button", "Два"), FakeRoom.T("Button", "Три") });
+            Same(false, PicturePolicy.PictureWanted(view, true, false));
+        });
+
+        check("агент: picture остаётся на два нажатия, но не переносится в другое окно той же программы", () =>
+        {
+            var room = new FakeRoom { Exe = FakeRoom.Note, Things = new() {
+                FakeRoom.T("Button", "Один"), FakeRoom.T("Button", "Два"), FakeRoom.T("Button", "Три") } };
+            room.Over = room.Things[0];
+            int clicks = 0;
+            room.After = what => { if (what.StartsWith("нажал:") && ++clicks == 2) room.Window = new IntPtr(2); };
+            var w = Work(room, "посмотри", Say(Do("picture")), Say(Do("click_at", ("x", 400), ("y", 400), ("what", "Один"))),
+                Say(Do("click_at", ("x", 500), ("y", 500), ("what", "Два"))), Say(Do("human", ("why", "готово"))));
+            Same(2, clicks);
+            No("image_url", w.Talk[0]);
+            Has("image_url", w.Talk[1]);
+            Has("image_url", w.Talk[2]);
+            No("image_url", w.Talk[3]);
+        });
+
+        check("агент: пароль выключает снимки до нового запроса даже в том же окне", () =>
+        {
+            var room = new FakeRoom { Exe = FakeRoom.Note, Things = new() {
+                FakeRoom.T("Button", "Один"), FakeRoom.T("Button", "Два"), FakeRoom.T("Button", "Три") } };
+            room.After = what =>
+            {
+                if (what.StartsWith("нажал:")) room.Things.Add(FakeRoom.T("Edit", "Пароль", password: true));
+            };
+            // Человек убрал поле пароля; старое разрешение на снимки всё равно не действует.
+            room.AfterLook = view => { if (view.Things.Any(t => t.Password)) room.Things.RemoveAll(t => t.Password); };
+            var w = Work(room, "посмотри", Say(Do("picture")), Say(Do("click", ("number", 1))),
+                Say(Do("wait", ("seconds", 1))), Say(Do("picture")), Say(Do("human", ("why", "готово"))));
+            Has("image_url", w.Talk[1]);
+            No("image_url", w.Talk[2]);
+            No("image_url", w.Talk[3]);
+            Has("image_url", w.Talk[4]);
+        });
+
+        check("агент: слишком большое окно не зацикливает запросы снимка", () =>
+        {
+            var room = new FakeRoom { Exe = FakeRoom.Note, Area = new Rectangle(0, 0, 5120, 2160), Things = new() { FakeRoom.T("Button", "Далее") } };
+            var w = Work(room, "посмотри", Say(Do("wait", ("seconds", 1))), Say(Do("picture")));
+            Same(0, room.Captures);
+            Has(PicturePolicy.TooLarge, w.Talk[0]);
+            No(PicturePolicy.TooLarge, w.Talk[1]);
+            No("попроси picture", w.Talk[0]);
+            No("попроси picture", w.Talk[1]);
+            No("picture", w.Tools[0]);
+            No("click_at", w.Tools[1]);
+            Same(PicturePolicy.TooLarge, w.Result.Said);
+        });
+
+        check("агент: отказ захвата не повторяется в том же окне, после смены можно снова", () =>
+        {
+            foreach (bool resize in new[] { false, true })
+            {
+                var room = new FakeRoom { Exe = FakeRoom.Note, Things = new() { FakeRoom.T("Button", "Далее") }, FailPicture = true };
+                int actions = 0;
+                room.After = what =>
+                {
+                    if (what == "листал" && ++actions == 1) room.FailPicture = false;
+                    if (actions == 2)
+                    {
+                        if (resize) room.Area = new Rectangle(0, 0, 800, 600);
+                        else room.Window = new IntPtr(2);
+                    }
+                };
+                var w = Work(room, "посмотри", Say(Do("scroll", ("to", "down"))), Say(Do("scroll", ("to", "down"))), Say(Do("human", ("why", "готово"))));
+                Same(2, room.Captures); // первая неудача, затем только после изменения окна
+                Has(PicturePolicy.NotCaptured, w.Talk[0]);
+                No(PicturePolicy.NotCaptured, w.Talk[1]);
+                No("попроси picture", w.Talk[0]);
+                No("попроси picture", w.Talk[1]);
+                No("image_url", w.Talk[1]);
+                Has("image_url", w.Talk[2]);
+                No("picture", w.Tools[0]);
+                No("click_at", w.Tools[1]);
+                Has("picture", w.Tools[2]);
+                Has("click_at", w.Tools[2]);
+            }
+        });
+
+        check("агент: отказ явно запрошенного снимка прекращает повторные попытки", () =>
+        {
+            var room = new FakeRoom { Exe = FakeRoom.Note, FailPicture = true, Things = new() {
+                FakeRoom.T("Button", "Один"), FakeRoom.T("Button", "Два"), FakeRoom.T("Button", "Три") } };
+            var w = Work(room, "посмотри", Say(Do("picture")), Say(Do("wait", ("seconds", 1))), Say(Do("picture")));
+            Same(1, room.Captures);
+            Has("попроси picture", w.Talk[0]);
+            Has(PicturePolicy.NotCaptured, w.Talk[1]);
+            No(PicturePolicy.NotCaptured, w.Talk[2]);
+            No("попроси picture", w.Talk[2]);
+            No("picture", w.Tools[1]);
+            Same(PicturePolicy.NotCaptured, w.Result.Said);
+        });
+
+        check("агент: неполный список запрещает снимок", () =>
+        {
+            var room = new FakeRoom { Exe = FakeRoom.Note, Incomplete = true, Things = new() { FakeRoom.T("Button", "Далее") } };
+            var w = Work(room, "посмотри", Say(Do("picture")));
+            Same(0, room.Captures);
+            Same(PicturePolicy.NotCaptured, w.Result.Said);
+            No("image_url", w.Talk[0]);
+        });
+
+        check("агент: модель без картинок работает по списку и не получает инструменты снимка", () =>
         {
             int asks = 0;
             var room = new FakeRoom { Exe = FakeRoom.Note, Things = new() { FakeRoom.T("Button", "Далее") } };
-            Result r = new Work(room, (messages, _) =>
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            Result r = new Work(room, (messages, tools) =>
             {
                 asks++;
-                string all = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(messages.ToArray());
-                if (all.Contains("image_url")) throw new UnfitException("не умею");
+                string all = json.Serialize(messages.ToArray()), names = json.Serialize(tools);
+                if (asks == 1)
+                {
+                    Has("image_url", all);
+                    Has("picture", names);
+                    Has("click_at", names);
+                    throw new UnfitException("не умею");
+                }
+                No("image_url", all);
+                No("picture", all);
+                No("click_at", all);
+                No("picture", names);
+                No("click_at", names);
                 Has("Далее", all);
-                return Say(Do("human", ("why", "дальше ты")));
+                return asks == 2 ? Say(Do("scroll", ("to", "down"))) : Say(Do("human", ("why", "дальше ты")));
             }, _ => { }).Run("жми");
             Same("дальше ты", r.Said);
-            Same(2, asks);
+            Same(3, asks);
+            Same(1, room.Captures);
         });
 
         // ---------- разговор
