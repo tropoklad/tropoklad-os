@@ -67,7 +67,7 @@ Item {
                 function index(row, column) { return row; }
                 function data(row, role) {
                     scene.reads += 1;
-                    return rows[row][role];
+                    return rows[row]?.[role];
                 }
                 Component.onCompleted: scene.openedModels += 1
                 Component.onDestruction: scene.closedModels += 1
