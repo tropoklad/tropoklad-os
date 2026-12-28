@@ -7,6 +7,7 @@ QQC.ToolBar {
     id: bar
     required property Talk conversation
     readonly property bool waiting: conversation.authToken !== ""
+    property Item before: null      // кому вернуть ввод после предупреждения
     visible: waiting || conversation.password !== ""
     Shortcut {
         enabled: bar.waiting
@@ -17,8 +18,13 @@ QQC.ToolBar {
     Connections {
         target: bar.conversation
         function onAuthTokenChanged() {
-            if (bar.waiting)
-                cancel.forceActiveFocus();
+            if (bar.waiting) {
+                bar.before = bar.Window.activeFocusItem;
+                cancel.forceActiveFocus(Qt.TabFocusReason);
+            } else if (bar.before) {
+                bar.before.forceActiveFocus();
+                bar.before = null;
+            }
         }
     }
     contentItem: RowLayout {
