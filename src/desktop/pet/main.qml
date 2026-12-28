@@ -292,7 +292,7 @@ PlasmoidItem {
         LayerGate {
             id: layerGate
             busy: root.busy && !root.small && !!place.Window.window
-            important: false
+            important: root.ring || !!root.hearing
             overlay: Qt.rect(place.Screen.virtualX + above.at.x, place.Screen.virtualY + above.at.y, here.width, here.height)
             roles: ({ app: TaskManager.AbstractTasksModel.AppId, launcher: TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon,
                       window: TaskManager.AbstractTasksModel.IsWindow, minimized: TaskManager.AbstractTasksModel.IsMinimized,

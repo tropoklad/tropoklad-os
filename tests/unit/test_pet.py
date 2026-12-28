@@ -126,6 +126,12 @@ class Pet(unittest.TestCase):
         (self.talk / "lock").mkdir()
         self.assertEqual(self.now()[0], "sleep")
 
+    def test_important_events_wired_to_desktop_layer(self):
+        """Проверяем подключение LayerGate в настоящем main.qml, а не только отдельный компонент."""
+        main = (Path(__file__).parents[2] / "src/desktop/pet/main.qml").read_text()
+        gate = main.split("LayerGate {", 1)[1].split("taskSource:", 1)[0]
+        self.assertRegex(gate, r"(?m)^\s*important:\s*root\.ring\s*\|\|\s*!!root\.hearing\s*$")
+
     def test_shipped(self):
         """Виджет, служба и рисунки называются одинаково, а рисунок того размера, который ждёт стол."""
         src = Path(__file__).parents[2] / "src"
