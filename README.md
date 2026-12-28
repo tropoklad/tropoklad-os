@@ -125,6 +125,8 @@ Plans: [docs/PLAN.md](docs/PLAN.md) (in Russian).
 1. Take the latest `.iso` from [Releases](../../releases). If there is none, build it yourself as shown below.
 2. Create a virtual machine: type Arch Linux (64-bit), 4 GB of RAM or more, 2 processors or more, a disk of at least 25 GB, network and sound on. We test on QEMU, which [virt-manager](https://virt-manager.org) uses. We have not tried [VirtualBox](https://www.virtualbox.org/wiki/Downloads) yet.
 3. Boot the image and type `tropo-install`. The installer is in Russian. It asks for the disk, a user name, a password twice, a computer name, a time zone, whether to install KDE Plasma, and whether Tropo may repair things on its own. Answer the last two with `y` or `n`. Nothing is written until you type the disk name again to confirm. Then it downloads about 2 GB with the desktop. If the internet stays down for 10 minutes, run `tropo-install` again: it keeps what it has downloaded.
+
+   **Wi-Fi in the 0.1.1 image.** The installer fails to join a network with a password and blames the password even when it is right. This is our bug, and the next image will fix it. Use a cable, or join the network before `tropo-install`: `iwctl --passphrase 'PASSWORD' station wlan0 connect 'NETWORK NAME'`. If your adapter is not `wlan0`, `iwctl station list` shows its name. The installer then sees the connection and copies it to the installed system.
 4. Detach the image, reboot and log in. A welcome window opens. Without a desktop, type `tropo`.
 5. Ask for something: type `install vlc` in the Tropo window, enter your password and press "Делай" ("do it").
 

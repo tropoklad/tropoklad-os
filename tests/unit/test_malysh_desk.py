@@ -139,7 +139,8 @@ class Desk(test_malysh_memory.Memory):
                 ("поставь музыку погромче", True, ""),
                 ("поставь что-нибудь для рисования по клеточкам", True, ""),
             ):
-                self.assertEqual(desk.quick(text, alone=alone), [("install", {"name": want})] if want else [], text)
+                calls = [c for c in desk.quick(text, alone=alone) if c[0] == "install"]
+                self.assertEqual(calls, [("install", {"name": want})] if want else [], text)
         self.assertEqual([h.package for h in desk._exact("калькулятор", shelf["калькулятор"])], ["kcalc"])
         self.assertEqual(desk.quick("удали калькулятор"), [("remove", {"name": "калькулятор"})])
         self.assertEqual(desk.quick("открой фотошоп", alone=True), [("open_app", {"name": "фотошоп"})])     # скажет, что нет
@@ -419,7 +420,8 @@ class Desk(test_malysh_memory.Memory):
     def test_only_known_tools(self):
         self.assertFalse({"run_command", "write_config"} & {t["function"]["name"] for t in desk.TOOLS})
         # Страницы настроек нейросеть видит, только когда просят о них, а уточняющий вопрос задаём сами.
-        self.assertEqual({t["function"]["name"] for t in desk.TOOLS} | {"open_settings", "vopros", "help_local"}, set(desk.HANDS))
+        self.assertEqual({t["function"]["name"] for t in desk.TOOLS} | {"open_settings", "vopros", "help_local", "confirm"},
+                         set(desk.HANDS))
 
     # ---------- разговор с руками
 

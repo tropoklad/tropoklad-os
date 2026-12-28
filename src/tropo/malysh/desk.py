@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import STRANGER, launch, memory, owner
+from . import STRANGER, launch, live, memory, owner
 
 ME = "/usr/lib/tropo/malysh"
 HAND = "/usr/lib/tropo/hand"
@@ -832,6 +832,8 @@ def decide(yes: bool) -> Result:
         return Result("Я уже ни о чём не спрашиваю. Скажи ещё раз, что сделать.", False)
     if not yes:
         return Result("Хорошо, ничего не трогаю.")
+    if "local" in row:
+        return live.accept(row["local"])
     if row["action"] == "sound_on":
         from .. import actions
 
@@ -912,8 +914,8 @@ def vopros(question: str) -> Result:
     return Result(question, False)
 
 
-HANDS = {f.__name__: f for f in (vopros, help_local, open_app, try_app, use_app, open_settings, open_pantry, open_site,
-                                 open_folder, volume, player, remind, reminders, desktop, services,
+HANDS = {f.__name__: f for f in (live.confirm, vopros, help_local, open_app, try_app, use_app, open_settings, open_pantry,
+                                 open_site, open_folder, volume, player, remind, reminders, desktop, services,
                                  check_computer, check_sound, check_internet, disk_space,
                                  install, remove, restart_service, undo)}
 OWNERS = {"install", "remove", "restart_service", "undo"}    # чужому сразу говорим «нет». Не пускает его root.py
@@ -1102,8 +1104,11 @@ def quick(text: str, alone: bool = False) -> list[tuple[str, dict]]:
                     and settings_for(name)):
                 return []
             if len(found) == 1 or (alone and len(name.split()) < 4):
-                return [("open_app", {"name": name})]
-    return []
+                calls = [("open_app", {"name": name})]
+                return calls if found else live.parse(low) or calls
+            if found:
+                return []  # Несколько ярлыков. Выбирать по похожести нельзя.
+    return live.parse(low)
 
 
 def numbers() -> list[str]:

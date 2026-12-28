@@ -351,7 +351,7 @@ def _step(action: str, args: dict[str, str], why: str, report: Report, screen: S
         return f"Saved only; the actual effect is NOT confirmed. Tell the person to check it.\n{done.text}"
     screen.say(f"  {'записал' if done.later else 'сделал' if done.ok else 'вернул назад'} ({done.id}): {said}"
                + (f". {session.WHEN}" if done.later else ""))
-    if action == "update_system" and done.text:
+    if (action == "update_system" or (action == "power_behavior" and done.ok)) and done.text:
         screen.say(done.text)
     if done.ok:
         report.changes.append(done.id)

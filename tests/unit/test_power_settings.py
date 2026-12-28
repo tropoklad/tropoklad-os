@@ -256,7 +256,9 @@ class PowerActions(unittest.TestCase):
               patch.object(self.actions, "Path") as path, patch.object(self.actions, "check_write", side_effect=lambda x: x),
               patch.object(self.actions, "_write", return_value=self.actions.Result(True, "")) as write):
             path.return_value.exists.return_value = False
-            self.assertTrue(self.actions._power(a).ok)
+            got = self.actions._power(a)
+            self.assertTrue(got.ok)
+            self.assertIn("Отмена вернёт этот файл таким, каким он был до меня.", got.out)
             self.assertIn("HandleLidSwitchExternalPower=ignore", write.call_args.args[0]["content"])
             reads["HandleLidSwitch"] = "suspend"
             self.assertFalse(self.actions._power(a).ok)
@@ -271,6 +273,7 @@ class PowerActions(unittest.TestCase):
             got = self.actions._power(a)
         self.assertTrue(got.ok)
         self.assertTrue(got.saved_only)
+        self.assertIn("Отмена вернёт этот файл таким, каким он был до меня.", got.out)
         self.assertFalse(self.actions._power_proof(a))
 
     def test_lid_proof_uses_real_handler_button_cannot_be_proven(self):
@@ -335,6 +338,20 @@ class PowerEngine(unittest.TestCase):
         self.assertNotIn("сделал", " ".join(messages))
         self.assertEqual(report.changes, [9])
         self.assertEqual(report.did, [])
+
+    def test_agent_step_power_success_shows_undo_explanation(self):
+        from tropo import agent
+
+        messages = []
+        report = agent.Report("крышка")
+        note = "Отмена вернёт этот файл таким, каким он был до меня."
+        outcome = self.engine.Outcome(9, True, note)
+        with patch.object(self.engine, "apply", return_value=outcome):
+            result = agent._step("power_behavior", {"event": "lid", "behavior": "ignore"}, "", report,
+                                 agent.Screen(say=messages.append, ask=lambda _: True), "человек")
+        self.assertIn(note, result)
+        self.assertIn(note, messages)
+        self.assertEqual(report.changes, [9])
 
 
 if __name__ == "__main__":

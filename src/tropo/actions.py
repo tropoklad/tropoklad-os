@@ -788,9 +788,10 @@ def _power_logind(a: Args) -> Result:
     if (session.power_owner(event) is not None or any(session.logind_power_value(key) != value for key in keys)
             or result.later):
         return Result(False, "Действующее значение logind не подтвердилось.")
+    undo = "Отмена вернёт этот файл таким, каким он был до меня."
     if event == "power":
-        return Result(True, "Записал настройку кнопки питания, проверь сам.", saved_only=True)
-    return Result(True, "logind применил настройку крышки от сети и от батареи; правило док-станции не менял.")
+        return Result(True, f"Записал настройку кнопки питания, проверь сам. {undo}", saved_only=True)
+    return Result(True, "logind применил настройку крышки от сети и от батареи; правило док-станции не менял. " + undo)
 
 
 def _power(a: Args) -> Result:

@@ -8,19 +8,25 @@ permissions:
   contents: read
 
 concurrency:
-  group: ekzamen-${{ github.head_ref }}
+  group: ekzamen-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   proba:
     if: ${{ !github.event.repository.private }}
-    name: Проба (${{ matrix.part }})
+    name: ${{ matrix.script == 'proba.ps1' && 'Проба' || 'Третья серия' }} (${{ matrix.part }})
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [first, second, interruptions-first, interruptions-second]
+        include:
+          - {part: first, script: proba.ps1}
+          - {part: second, script: proba.ps1}
+          - {part: interruptions-first, script: proba.ps1}
+          - {part: interruptions-second, script: proba.ps1}
+          - {part: checks, script: series3/proba.ps1}
+          - {part: interruptions, script: series3/proba.ps1}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,5 +37,5 @@ jobs:
         shell: powershell
         run: |
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          if (-not (Test-Path windows/tests/ekzamen/proba.ps1)) { 'No proba.ps1 yet'; exit 0 }
-          windows/tests/ekzamen/proba.ps1 -Part ${{ matrix.part }} -TestMachine
+          if (-not (Test-Path windows/tests/ekzamen/${{ matrix.script }})) { 'No ${{ matrix.script }} yet'; exit 0 }
+          windows/tests/ekzamen/${{ matrix.script }} -Part ${{ matrix.part }} -TestMachine
