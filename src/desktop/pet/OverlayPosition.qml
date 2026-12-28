@@ -6,6 +6,7 @@ Item {
     id: position
 
     required property Item desk
+    property bool important: false
     readonly property var sourceWindow: desk ? desk.Window.window : null
     property rect screenBounds: desk
         ? Qt.rect(desk.Screen.virtualX, desk.Screen.virtualY, desk.Screen.width, desk.Screen.height)
@@ -43,6 +44,14 @@ Item {
             return empty;
         const box = Qt.rect(top.x, top.y, desk.width, desk.height);
         const s = screenBounds;
+        if (box.width > s.width || box.height > s.height)
+            return empty;
+        // Напоминание или голос важнее точного совпадения с нижним слоем:
+        // даже потерянный за экраном рисунок показываем целиком.
+        if (important)
+            return Qt.rect(Math.max(s.x, Math.min(box.x, s.x + s.width - box.width)),
+                           Math.max(s.y, Math.min(box.y, s.y + s.height - box.height)),
+                           box.width, box.height);
         if (box.x < s.x || box.y < s.y || box.x + box.width > s.x + s.width
                 || box.y + box.height > s.y + s.height)
             return empty;
