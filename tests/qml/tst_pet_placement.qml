@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import org.kde.kirigami as Kirigami
 import "../../src/desktop/pet" as Pet
 
 Item {
@@ -10,6 +11,13 @@ Item {
     property bool room: true
     property bool accepts: true
     property int attempts: 0
+    property bool animateMoves: false
+
+    // Тот же Behavior, что в desktopcontainment Plasma 6.8.4.
+    component ShortDropBehavior: Behavior {
+        enabled: scene.animateMoves
+        NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.InOutQuad }
+    }
 
     Item {
         id: grid
@@ -50,6 +58,8 @@ Item {
             property bool editMode: false
             property Item contentItem: pet
             property var layout: grid
+            ShortDropBehavior on x {}
+            ShortDropBehavior on y {}
             Item { id: pet; anchors.fill: parent }
         }
         Item {
@@ -74,6 +84,7 @@ Item {
 
         function init() {
             if (repair) { repair.destroy(); repair = null; }
+            scene.animateMoves = false;
             scene.room = true;
             scene.accepts = true;
             scene.attempts = 0;
@@ -95,6 +106,7 @@ Item {
 
         function cleanup() {
             if (repair) { repair.destroy(); repair = null; }
+            scene.animateMoves = false;
         }
 
         function scale150() {
@@ -142,6 +154,44 @@ Item {
             compare(petContainer.y,688);
         }
 
+        function test_animated_arrival_and_return() {
+            scene.animateMoves = true;
+            scale150();
+            petContainer.managed = false;
+            tryCompare(scene,"attempts",1,3000);
+            assertRestored();
+            compare(petContainer.x,336);
+            compare(petContainer.y,352);
+            // Теперь раскладка отказалась; возвращаемся тоже через Behavior.
+            scene.animateMoves = false;
+            petContainer.x = 1360; petContainer.y = 688; petContainer.managed = false;
+            scene.animateMoves = true;
+            scene.accepts = false;
+            grid.configKey = "ItemGeometries-1280x720-refused";
+            tryCompare(scene,"attempts",2,3000);
+            tryCompare(petContainer,"x",1360,3000);
+            tryCompare(petContainer,"y",688,3000);
+            wait(650);
+            compare(scene.attempts,2);
+        }
+
+        function test_animated_cancel_by_edit() {
+            scene.animateMoves = true;
+            scale150();
+            petContainer.managed = false;
+            tryVerify(() => repair.pending !== null, 1500);
+            grid.editMode = true;
+            wait(600);
+            compare(scene.attempts,0);
+            compare(repair.pending,null);
+            scene.animateMoves = false;
+            petContainer.x = 48; petContainer.y = 32; petContainer.managed = true;
+            grid.editMode = false;
+            tryCompare(repair,"armed",false);
+            compare(petContainer.x,48);
+            compare(scene.attempts,0);
+        }
+
         function test_saved_bad_rect_at_startup() {
             repair.destroy(); repair = null;
             scale150();
@@ -187,8 +237,8 @@ Item {
             petContainer.managed = false;
             scene.accepts = false;
             tryCompare(scene, "attempts",1);
-            compare(petContainer.x,1360);
-            compare(petContainer.y,688);
+            tryCompare(petContainer,"x",1360);
+            tryCompare(petContainer,"y",688);
             wait(650);
             compare(scene.attempts,1);
         }

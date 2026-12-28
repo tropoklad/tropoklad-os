@@ -16,6 +16,9 @@ Item {
            layout.relayoutLock, layout.editMode, container.editMode, container.dragActive].join(":") : ""
     property bool complete: false
     property bool armed: false
+    property var pending: null
+    property bool returning: false
+    property int waits: 0
 
     function locate() {
         for (let p = applet; p; p = p.parent) {
@@ -42,13 +45,29 @@ Item {
     function begin() {
         if (!complete)
             return;
+        cancelPending();
         armed = true;
         schedule();
     }
 
+    function cancelPending() {
+        travel.stop();
+        pending = null;
+        returning = false;
+    }
+
     function schedule() {
         settle.stop();
-        if (complete && armed && !blocked())
+        // Не продолжаем старый автоматический перенос после чужой правки,
+        // смены раскладки, блокировки или начала перетаскивания.
+        if (pending && (blocked() || pending.area.width !== pending.areaWidth
+                || pending.area.height !== pending.areaHeight
+                || pending.area.cellWidth !== pending.cellWidth
+                || pending.area.cellHeight !== pending.cellHeight)) {
+            cancelPending();
+            armed = true;
+        }
+        if (complete && armed && !pending && !blocked())
             settle.restart();
     }
 
@@ -96,15 +115,70 @@ Item {
             return;
         }
 
-        // Не меняем размеры и соседей. positionItem сам займёт сетку и
-        // сохранит расположение штатным способом, как после ручного переноса.
-        const oldX = c.x, oldY = c.y, oldWidth = c.width, oldHeight = c.height;
+        // ShortDropBehavior on x/y в настоящем desktopcontainment
+        // анимирует даже присваивание из JS. Просим координаты один раз,
+        // ждём фактического прибытия и лишь затем занимаем сетку.
+        pending = {c: c, area: area, key: transition,
+                   areaWidth: area.width, areaHeight: area.height,
+                   cellWidth: area.cellWidth, cellHeight: area.cellHeight,
+                   width: c.width, height: c.height,
+                   x: target.x, y: target.y, oldX: c.x, oldY: c.y,
+                   oldWidth: c.width, oldHeight: c.height};
+        waits = 0;
         c.x = target.x;
         c.y = target.y;
-        if (c.x !== target.x || c.y !== target.y) {
-            c.x = oldX;
-            c.y = oldY;
-            console.warn("Тропо: раскладка не приняла координаты Малыша.");
+        travel.start();
+    }
+
+    function closeTo(a, b): bool {
+        return Math.abs(a - b) <= 0.01;
+    }
+
+    function restorePending() {
+        const p = pending;
+        if (!p) return;
+        returning = true;
+        waits = 0;
+        p.c.width = p.oldWidth;
+        p.c.height = p.oldHeight;
+        p.c.x = p.oldX;
+        p.c.y = p.oldY;
+    }
+
+    function progress() {
+        const p = pending;
+        if (!p) { travel.stop(); return; }
+        if (blocked() || p.c !== container || p.area !== layout
+                || p.key !== transition || locate() !== p.c || p.c.parent !== p.area
+                || p.c.rotation !== 0 || p.area.itemIsManaged(p.c) !== false) {
+            cancelPending();
+            armed = true;
+            schedule();
+            return;
+        }
+
+        const c = p.c, area = p.area;
+        const x = returning ? p.oldX : p.x, y = returning ? p.oldY : p.y;
+        const w = returning ? p.oldWidth : p.width, h = returning ? p.oldHeight : p.height;
+        if (!closeTo(c.x, x) || !closeTo(c.y, y)
+                || !closeTo(c.width, w) || !closeTo(c.height, h)) {
+            if (++waits < 40) return;
+            if (returning) {
+                console.warn("Тропо: раскладка не вернула прежнее место Малыша.");
+                cancelPending();
+            } else {
+                console.warn("Тропо: раскладка не приняла координаты Малыша.");
+                restorePending();
+            }
+            return;
+        }
+        if (returning) { cancelPending(); return; }
+
+        // Сетка могла измениться за время анимации, занимаем только
+        // всё ещё свободное место именно нашего контейнера.
+        if (!fits(c.x, c.y, c.width, c.height, area)
+                || !area.isRectAvailable(x, y, w, h)) {
+            restorePending();
             return;
         }
         try {
@@ -113,13 +187,12 @@ Item {
             console.warn("Тропо: раскладка отказалась разместить Малыша.");
         }
         if (!area.itemIsManaged(c)) {
-            c.x = oldX;
-            c.y = oldY;
-            c.width = oldWidth;
-            c.height = oldHeight;
             console.warn("Тропо: раскладка не смогла вернуть Малыша.");
-        } else if (!fits(c.x, c.y, c.width, c.height, area)) {
-            console.warn("Тропо: раскладка назначила Малышу место за краем экрана.");
+            restorePending();
+        } else {
+            if (!fits(c.x, c.y, c.width, c.height, area))
+                console.warn("Тропо: раскладка назначила Малышу место за краем экрана.");
+            cancelPending();
         }
     }
 
@@ -131,6 +204,14 @@ Item {
 
     // В Plasma очередь перекладки сжимается до 100 мс; ждём после
     // последнего геометрического сигнала, не опрашивая рабочий стол.
+    // Опрос только во время одного переноса или возврата, максимум 2 с на каждый.
+    Timer {
+        id: travel
+        interval: 50
+        repeat: true
+        onTriggered: repair.progress()
+    }
+
     Timer {
         id: settle
         interval: 500
