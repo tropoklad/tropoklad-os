@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import warnings
 from contextlib import suppress
 from pathlib import Path
 
@@ -427,6 +428,8 @@ def connect(bus, station, name, password, hidden, folder, deadline):
                 continue
             visible = True
             if lost:
+                if tries >= 2 and failure != "NoAgent":
+                    return "Сеть снова видна, но подключиться не удалось. Попробуй ещё раз."
                 print("Сеть снова видна. Пробую подключиться ещё раз.", flush=True)
                 lost = False
                 returned = True
@@ -482,6 +485,7 @@ def address(bus, station, device, deadline, target=None):
             pause(end)
             continue
         # Маршрут другого адаптера не доказывает, что выбранная сеть выдала адрес.
+        configured = False
         for family in ("-4", "-6"):
             timeout = time_left(end, 2)
             if not timeout:
@@ -529,6 +533,18 @@ def finish_wifi(station, device, deadline, target=None):
         if answer != "r":
             return True
         deadline = time.monotonic() + 90
+
+
+def wifi_password(hidden):
+    # getpass не должен переходить к видимому вводу, даже если терминал неисправен.
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            prompt = "Пароль Wi-Fi, он не виден" + (" (сеть без пароля: просто Enter): " if hidden else ": ")
+            return getpass.getpass(prompt)
+    except getpass.GetPassWarning:
+        print("Не могу скрыть пароль. Открой установщик в обычном терминале.")
+        return None
 
 
 def wifi():
@@ -586,7 +602,9 @@ def wifi():
             continue
         password = ""
         if kind == "psk":
-            password = getpass.getpass("Пароль Wi-Fi, он не виден" + (" (сеть без пароля: просто Enter): " if hidden else ": "))
+            password = wifi_password(hidden)
+            if password is None:
+                continue
             if (password or not hidden) and not re.fullmatch("[ -~]{8,63}", password):
                 print("Пароль Wi-Fi это от 8 до 63 латинских букв, цифр и знаков. Попробуй ещё раз.")
                 continue

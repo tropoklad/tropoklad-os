@@ -382,6 +382,17 @@ class Live(unittest.TestCase):
         self.assertNotIn("Сеть пропала", self.out.getvalue())
         self.assertNotIn("Проверь пароль", self.out.getvalue())
 
+    def test_address_without_route(self):
+        self.route4 = False
+        self.choose_wifi(["1", ""], listing=[("Cafe", "open", -40)], active="Cafe")
+        self.assertIn("Адрес есть, но роутер не указал путь", self.out.getvalue())
+        self.assertNotIn("Роутер не дал адрес", self.out.getvalue())
+
+    def test_password_never_falls_back_to_echo(self):
+        with patch.object(live.getpass, "getpass", side_effect=live.getpass.GetPassWarning):
+            self.assertIsNone(live.wifi_password(False))
+        self.assertIn("Не могу скрыть пароль", self.out.getvalue())
+
     def test_address_but_no_server(self):
         self.online = False
         self.choose_wifi(["1", ""], listing=[("Cafe", "open", -40)], active="Cafe")
@@ -458,6 +469,13 @@ class Installer(unittest.TestCase):
         result = self.simulate("--check")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "-IB src/share/live.py check")
+
+    def test_intro_before_network(self):
+        result = self.simulate()
+        intro = ("Сначала проверю интернет и компьютер, потом спрошу, на какой диск поставить систему. "
+                 "До этого диск не трогаю.")
+        self.assertLess(result.stdout.index(intro), result.stdout.index("live.py wifi"))
+        self.assertLess(result.stdout.index(intro), result.stdout.index("весь диск целиком"))
 
     def test_bad_default_is_no(self):
         result = self.simulate()
