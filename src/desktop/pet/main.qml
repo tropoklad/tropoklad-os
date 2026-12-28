@@ -292,6 +292,7 @@ PlasmoidItem {
         OverlayPosition {
             id: position
             desk: here
+            important: root.ring || !!root.hearing
         }
         LayerGate {
             id: layerGate

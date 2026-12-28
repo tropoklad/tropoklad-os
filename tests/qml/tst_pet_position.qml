@@ -8,6 +8,7 @@ Item {
     height: 600
 
     property bool busy: false
+    property bool important: false
     property rect bounds: Qt.rect(0, 0, 0, 0)
     // Прежнее выражение: координаты промежуточного родителя не читаются.
     readonly property point legacyAt: place.parent
@@ -51,11 +52,13 @@ Item {
     Pet.OverlayPosition {
         id: position
         desk: here
+        important: scene.important
         screenBounds: scene.bounds
     }
     Pet.LayerGate {
         id: gate
         busy: scene.busy && position.ready
+        important: scene.important
         overlay: position.globalRect
         roles: ({})
         taskSource: Component { QtObject { readonly property int count: 0 } }
@@ -74,6 +77,7 @@ Item {
 
         function init() {
             scene.busy = false;
+            scene.important = false;
             place.parent = body;
             desktopContainer.x = 120;
             desktopContainer.y = 170;
@@ -86,6 +90,7 @@ Item {
         }
 
         function cleanup() {
+            scene.important = false;
             scene.busy = false;
         }
 
@@ -147,6 +152,39 @@ Item {
             tryCompare(position, "ready", true);
             checkRect();
             tryCompare(scene, "aboveVisible", true);
+        }
+
+        function test_important_at_edge_data() {
+            const rows = [];
+            for (const n of [1,40,300]) {
+                rows.push({tag: "right_" + n, dx: n, dy: 0});
+                rows.push({tag: "bottom_" + n, dx: 0, dy: n});
+                rows.push({tag: "both_" + n, dx: n, dy: n});
+            }
+            return rows;
+        }
+
+        function test_important_at_edge(data) {
+            const p = here.mapToGlobal(0,0);
+            const s = scene.bounds;
+            if (data.dx) desktopContainer.x += s.x + s.width - p.x - here.width + data.dx;
+            if (data.dy) desktopContainer.y += s.y + s.height - p.y - here.height + data.dy;
+            scene.busy = true;
+            verify(!position.ready);
+            verify(!scene.aboveVisible);
+            scene.important = true;
+            tryCompare(scene, "aboveVisible", true);
+            compare(position.globalRect.width, here.width);
+            compare(position.globalRect.height, here.height);
+            verify(position.globalRect.x >= s.x && position.globalRect.y >= s.y);
+            verify(position.globalRect.x + here.width <= s.x + s.width);
+            verify(position.globalRect.y + here.height <= s.y + s.height);
+            if (data.dx) compare(position.globalRect.x + here.width, s.x + s.width);
+            if (data.dy) compare(position.globalRect.y + here.height, s.y + s.height);
+            verify(!here.visible);
+            scene.important = false;
+            verify(!scene.aboveVisible);
+            verify(here.visible);
         }
 
         function test_invalid_rotation_and_size() {
