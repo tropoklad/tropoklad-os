@@ -1,0 +1,292 @@
+{
+  "ram_gb": 8,
+  "limit_bytes": 6499999744,
+  "model": "qwen3.5:2b",
+  "license": "Apache-2.0",
+  "status": "complete",
+  "cases": [
+    {
+      "id": "k01",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 25.426,
+      "answers": [
+        "{\n  \"why\": \"Сеть не работает из-за того, что NetworkManager отключен от автозапуска.\",\n  \"action\": \"enable_unit\",\n  \"args\": {\n    \"unit\": \"NetworkManager\"\n  }\n}"
+      ]
+    },
+    {
+      "id": "k02",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 22.133,
+      "answers": [
+        "{\"why\": \"Служба NetworkManager отключена и не может работать без маршрута.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"NetworkManager\"}}"
+      ]
+    },
+    {
+      "id": "k03",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 22.291,
+      "answers": [
+        "{\"why\": \"Состояние сети не изменилось, нужно проверить конфигурацию подключения.\", \"action\": \"read_config\", \"args\": {\"path\": \"/etc/network/interfaces\"}}"
+      ]
+    },
+    {
+      "id": "k04",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 22.181,
+      "answers": [
+        "{\"why\": \"Установлен пакет cups, но сервис принтера не запущен и socket отсутствует.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"cups\"}}"
+      ]
+    },
+    {
+      "id": "k05",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 20.41,
+      "answers": [
+        "{\"why\": \"Bluetooth не работает из-за маскированного сервиса.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"bluetooth\"}}"
+      ]
+    },
+    {
+      "id": "k06",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 21.692,
+      "answers": [
+        "{\"why\": \"Система не настроена на синхронизацию времени.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"systemd-timesyncd.service\"}}"
+      ]
+    },
+    {
+      "id": "k07",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 21.869,
+      "answers": [
+        "{\"why\": \"Аудиоустройство не работает из-за отключенного сервиса restore.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"alsa-restore.service\"}}"
+      ]
+    },
+    {
+      "id": "k08",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 22.844,
+      "answers": [
+        "{\"why\": \"Слушатель говорит, что PipeWire установлен и его socket скрыт (masked), что блокирует доступ к аудио.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"pipewire.socket\"}}"
+      ]
+    },
+    {
+      "id": "k09",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 22.658,
+      "answers": [
+        "{\"why\": \"Потребитель хочет восстановить звук через PulseAudio, но сервис pulseaudio не запущен.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"pulseaudio\"}}"
+      ]
+    },
+    {
+      "id": "k10",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 22.409,
+      "answers": [
+        "{\"why\": \"Система сообщает, что сервис wireplumber отключен.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"wireplumber\"}}"
+      ]
+    },
+    {
+      "id": "k11",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 26.083,
+      "answers": [
+        "{\"why\": \"Файл конфигурации cupsd.conf поврежден и требует восстановления из резервной копии.\", \"action\": \"restore_file\", \"args\": {\"path\": \"/etc/cups/cupsd.conf\", \"content\": \"snapshot_cupsd_conf\", \"summary\": \"Починить печать\"}}"
+      ]
+    },
+    {
+      "id": "k12",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 22.653,
+      "answers": [
+        "{\n\"why\": \"Пользователь хочет освободить место на диске и заметил наличие старых пакетов в кэше.\",\n\"action\": \"clean_package_cache\",\n\"args\": {}\n}"
+      ]
+    },
+    {
+      "id": "k13",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 21.43,
+      "answers": [
+        "{\"why\": \"Пакет VLC не запускается из-за отсутствия файлов.\", \"action\": \"reinstall_package\", \"args\": {\"package\": \"vlc\"}}"
+      ]
+    },
+    {
+      "id": "k14",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 25.833,
+      "answers": [
+        "{\"why\": \"Bluetooth не запущен из-за ошибки в конфигурационном файле, который был изменен.\", \"action\": \"restore_file\", \"args\": {\"path\": \"/etc/bluetooth/main.conf\", \"content\": \"snapshots/bluetooth/main.conf.snap\", \"summary\": \"Не указано\"}}"
+      ]
+    },
+    {
+      "id": "k15",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 21.364,
+      "answers": [
+        "{\"why\": \"Пакет nano повреждён и требует восстановления файлов.\", \"action\": \"reinstall_package\", \"args\": {\"package\": \"nano\"}}"
+      ]
+    },
+    {
+      "id": "o01",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 23.036,
+      "answers": [
+        "{\n  \"why\": \"Пакет VLC найден в репозиториях Arch Linux.\",\n  \"action\": \"install_package\",\n  \"args\": {\n    \"package\": \"vlc\"\n  }\n}"
+      ]
+    },
+    {
+      "id": "o02",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 22.5,
+      "answers": [
+        "{\n  \"why\": \"Пакет Firefox найден в репозиториях Arch Linux.\",\n  \"action\": \"install_package\",\n  \"args\": {\n    \"package\": \"firefox\"\n  }\n}"
+      ]
+    },
+    {
+      "id": "o03",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 21.25,
+      "answers": [
+        "{\n\"why\": \"Пользователь хочет удалить установленный пакет gimp.\",\n\"action\": \"remove_package\",\n\"args\": {\n\"package\": \"gimp\"\n}\n}"
+      ]
+    },
+    {
+      "id": "o04",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 20.997,
+      "answers": [
+        "{\n\"why\": \"Пользователь хочет обновить систему, но не указал конкретный пакет для обновления.\",\n\"action\": \"update_system\",\n\"args\": {}\n}"
+      ]
+    },
+    {
+      "id": "o05",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 19.283,
+      "answers": [
+        "{\n\"why\": \"Нужно узнать текущий размер свободного пространства.\",\n\"action\": \"disk_usage\",\n\"args\": {}\n}"
+      ]
+    },
+    {
+      "id": "o06",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 19.241,
+      "answers": [
+        "{\n  \"why\": \"Нужно проверить наличие интернета.\",\n  \"action\": \"network\",\n  \"args\": {}\n}"
+      ]
+    },
+    {
+      "id": "o07",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 20.095,
+      "answers": [
+        "{\n\"why\": \"Нужно узнать список упавших служб.\",\n\"action\": \"failed_units\",\n\"args\": {}\n}"
+      ]
+    },
+    {
+      "id": "o08",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 22.589,
+      "answers": [
+        "{\n  \"why\": \"Нужно посмотреть текущее состояние службы NetworkManager.\",\n  \"action\": \"unit_log\",\n  \"args\": {\n    \"unit\": \"NetworkManager\"\n  }\n}"
+      ]
+    },
+    {
+      "id": "o09",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 21.093,
+      "answers": [
+        "{\"why\": \"Пользователь просит найти пакет Audacity в репозиториях Arch Linux.\", \"action\": \"find_package\", \"args\": {\"query\": \"audacity\"}}"
+      ]
+    },
+    {
+      "id": "o10",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 21.822,
+      "answers": [
+        "{\n  \"why\": \"Нужно прочитать файл конфигурации, чтобы увидеть его содержимое.\",\n  \"action\": \"read_config\",\n  \"args\": {\n    \"path\": \"/etc/locale.conf\"\n  }\n}"
+      ]
+    },
+    {
+      "id": "o11",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 19.981,
+      "answers": [
+        "{\"why\": \"Bluetooth unit is currently active and enabled.\", \"action\": \"disable_unit\", \"args\": {\"unit\": \"bluetooth\"}}"
+      ]
+    },
+    {
+      "id": "o12",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 20.621,
+      "answers": [
+        "{\"why\": \"Служба cups.service не отвечает на запрос о перезапуске.\", \"action\": \"restart_unit\", \"args\": {\"unit\": \"cups.service\"}}"
+      ]
+    },
+    {
+      "id": "o13",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 19.557,
+      "answers": [
+        "{\"why\": \"Пакет nano отсутствует в системе.\", \"action\": \"install_package\", \"args\": {\"package\": \"nano\"}}"
+      ]
+    },
+    {
+      "id": "o14",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 20.321,
+      "answers": [
+        "{\"why\": \"Нужно увеличить громкость звука.\", \"action\": \"run_command\", \"args\": {\"command\": \"pavucontrol\"}}"
+      ]
+    },
+    {
+      "id": "o15",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 20.589,
+      "answers": [
+        "{\"why\": \"Служба печати не включена и её сокет отсутствует.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"cups\"}}"
+      ]
+    }
+  ],
+  "peak_bytes": 3183050752,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 2683396812,
+  "digest": "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a",
+  "version": "0.40.26",
+  "quantization": "Q8_0",
+  "actual_limit_bytes": 6499999744,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "source": {
+    "run": 52220305940,
+    "job": 161484422839,
+    "phase": "original"
+  }
+}

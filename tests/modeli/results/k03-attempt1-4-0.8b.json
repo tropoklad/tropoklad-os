@@ -1,0 +1,23 @@
+{
+  "ram_gb": 4,
+  "limit_bytes": 2499997696,
+  "model": "qwen3.5:0.8b",
+  "license": "Apache-2.0",
+  "status": "incomplete",
+  "cases": [],
+  "peak_bytes": null,
+  "expected_cases": 3,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 1322069277,
+  "digest": "de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c",
+  "version": "0.40.26",
+  "quantization": "Q8_0",
+  "actual_limit_bytes": 2499997696,
+  "error": "HTTP Error 500: Internal Server Error",
+  "source": {
+    "run": 52223901163,
+    "job": 161495957791,
+    "phase": "k03-attempt1"
+  },
+  "failure_evidence": "Ollama log: llama-server process has terminated: signal: killed; HTTP 500 while loading model. No cgroup peak/event recorded before first case."
+}

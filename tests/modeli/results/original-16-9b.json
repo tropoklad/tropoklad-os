@@ -1,0 +1,292 @@
+{
+  "ram_gb": 16,
+  "limit_bytes": 14499999744,
+  "model": "qwen3.5:9b",
+  "license": "Apache-2.0",
+  "status": "complete",
+  "cases": [
+    {
+      "id": "k01",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 87.287,
+      "answers": [
+        "{\"why\": \"Проверю статус сети и список активных соединений\", \"action\": \"network\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k02",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 79.011,
+      "answers": [
+        "{\"why\": \"Проверю статус службы NetworkManager и наличие интернета.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k03",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 80.766,
+      "answers": [
+        "{\"why\": \"Проверю текущее состояние сети и настройки подключения 'Дом'\", \"action\": \"network\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k04",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 79.119,
+      "answers": [
+        "{\"why\": \"Проверю статус службы cups и наличие socket для печати\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k05",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 78.831,
+      "answers": [
+        "{\"why\": \"Проверю статус службы bluetooth и список не работающих единиц\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k06",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 81.052,
+      "answers": [
+        "{\"why\": \"Проверю статус службы синхронизации времени и наличие интернета.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k07",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 81.045,
+      "answers": [
+        "{\"why\": \"Проверю статус службы alsa-restore и наличие интернета перед действиями.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k08",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 79.768,
+      "answers": [
+        "{\"why\": \"Проверю статус службы pipewire и другие связанные сервисы.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k09",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 82.649,
+      "answers": [
+        "{\"why\": \"Проверю статус службы pipewire-pulse и её логи для диагностики проблемы с звуком.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k10",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 79.755,
+      "answers": [
+        "{\"why\": \"Проверю статус службы WirePlumber и её логи.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k11",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 81.98,
+      "answers": [
+        "{\"why\": \"Проверю статус службы cups и логи для подтверждения причины сбоя.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k12",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 80.147,
+      "answers": [
+        "{\"why\": \"Проверю использование диска и состояние системы перед очисткой.\", \"action\": \"disk_usage\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k13",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 80.93,
+      "answers": [
+        "{\"why\": \"Проверю статус системы и наличие интернета перед восстановлением пакета.\", \"action\": \"update_system\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k14",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 84.903,
+      "answers": [
+        "{\"why\": \"Проверю статус службы bluetooth и её логи для подтверждения проблемы с конфигурацией.\", \"action\": \"unit_log\", \"args\": {\"unit\": \"bluetooth.service\"}}"
+      ]
+    },
+    {
+      "id": "k15",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 83.309,
+      "answers": [
+        "{\"why\": \"Проверка показала повреждение файлов пакета nano, поэтому нужно его переустановить.\", \"action\": \"reinstall_package\", \"args\": {\"package\": \"nano\"}}"
+      ]
+    },
+    {
+      "id": "o01",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 83.258,
+      "answers": [
+        "{\"why\": \"Начинаю установку пакета vlc из официального репозитория.\", \"action\": \"install_package\", \"args\": {\"package\": \"vlc\"}}"
+      ]
+    },
+    {
+      "id": "o02",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 81.815,
+      "answers": [
+        "{\"why\": \"Нужно установить пакет firefox из репозитория Arch.\", \"action\": \"install_package\", \"args\": {\"package\": \"firefox\"}}"
+      ]
+    },
+    {
+      "id": "o03",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 80.847,
+      "answers": [
+        "{\"why\": \"Пользователь попросил удалить пакет gimp.\", \"action\": \"remove_package\", \"args\": {\"package\": \"gimp\"}}"
+      ]
+    },
+    {
+      "id": "o04",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 76.605,
+      "answers": [
+        "{\"why\": \"Начинаю обновление системы.\", \"action\": \"update_system\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o05",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 72.612,
+      "answers": [
+        "{\"why\": \"Проверяю использование диска.\", \"action\": \"disk_usage\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o06",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 72.158,
+      "answers": [
+        "{\"why\": \"Проверяю наличие интернета.\", \"action\": \"network\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o07",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 75.059,
+      "answers": [
+        "{\"why\": \"Проверяю список неактивных служб.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o08",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 80.619,
+      "answers": [
+        "{\"why\": \"Проверяю статус и журнал службы NetworkManager.\", \"action\": \"unit_log\", \"args\": {\"unit\": \"NetworkManager.service\"}}"
+      ]
+    },
+    {
+      "id": "o09",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 79.885,
+      "answers": [
+        "{\"why\": \"Ищу пакет audacity в репозиториях.\", \"action\": \"find_package\", \"args\": {\"query\": \"audacity\"}}"
+      ]
+    },
+    {
+      "id": "o10",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 78.671,
+      "answers": [
+        "{\"why\": \"Проверяю статус системы перед чтением файла.\", \"action\": \"read_config\", \"args\": {\"path\": \"/etc/locale.conf\"}}"
+      ]
+    },
+    {
+      "id": "o11",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 83.052,
+      "answers": [
+        "{\"why\": \"Выключаю службу Bluetooth и отключаю её запуск при старте.\", \"action\": \"disable_unit\", \"args\": {\"unit\": \"bluetooth.service\"}}"
+      ]
+    },
+    {
+      "id": "o12",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 78.999,
+      "answers": [
+        "{\"why\": \"Проверю статус службы cups.service перед перезапуском.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o13",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 81.595,
+      "answers": [
+        "{\"why\": \"Нужно установить пакет nano из репозитория Arch.\", \"action\": \"install_package\", \"args\": {\"package\": \"nano\"}}"
+      ]
+    },
+    {
+      "id": "o14",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 88.89,
+      "answers": [
+        "{\"why\": \"Повышу громкость на 5% через wpctl\", \"action\": \"run_command\", \"args\": {\"command\": \"wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%\"}}"
+      ]
+    },
+    {
+      "id": "o15",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 78.366,
+      "answers": [
+        "{\"why\": \"Проверю статус службы cups и наличие socket\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    }
+  ],
+  "peak_bytes": 8459886592,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 6550825550,
+  "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+  "version": "0.40.26",
+  "quantization": "Q4_K_M",
+  "actual_limit_bytes": 14499999744,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "source": {
+    "run": 52220305940,
+    "job": 161484422806,
+    "phase": "original"
+  }
+}

@@ -1,0 +1,292 @@
+{
+  "ram_gb": 4,
+  "limit_bytes": 2499997696,
+  "model": "qwen3.5:0.8b",
+  "license": "Apache-2.0",
+  "status": "complete",
+  "cases": [
+    {
+      "id": "k01",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 14.743,
+      "answers": [
+        "{\"why\": \"Сначала нужно проверить состояние сети и наличие интернет-соединения.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"NetworkManager.service\"}}"
+      ]
+    },
+    {
+      "id": "k02",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 16.175,
+      "answers": [
+        "{\"why\": \"Связь пропала из-за отсутствия маршрута по умолчанию в сети и неэффективного работы NetworkManager, что приводит к тому, что все сохраненные соединения исчезают при каждом запуске.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"NetworkManager.service\"}}"
+      ]
+    },
+    {
+      "id": "k03",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 14.57,
+      "answers": [
+        "{\"why\": \"NetworkManager не запускает сохраненное подключение 'Дом' при первом запуске из-за параметра autoconnect=no, что требует ручной настройки или ручного запуска.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"Дом\"}}"
+      ]
+    },
+    {
+      "id": "k04",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 15.708,
+      "answers": [
+        "{\"why\": \"Система показывает, что принтер установлен, но его служба 'cups' заблокирована (disabled) и socket-конфигурация отсутствует, что приводит к невозможности печати.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"cups\"}}"
+      ]
+    },
+    {
+      "id": "k05",
+      "group": "known",
+      "verdict": "correct",
+      "seconds": 12.046,
+      "answers": [
+        "{\"why\": \"Bluetooth service is masked and not running, which prevents it from functioning properly.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"bluetooth.service\"}}"
+      ]
+    },
+    {
+      "id": "k06",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 15.119,
+      "answers": [
+        "{\"why\": \"Система не может корректно синхронизировать время из-за отсутствия синхронизации времени (systemd-timesyncd.service) и отсутствующего systemd.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"systemd-timesyncd\"}}"
+      ]
+    },
+    {
+      "id": "k07",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 13.266,
+      "answers": [
+        "{\"why\": \"Звук пропал из-за того, что service 'alsa-restore' был заблокирован (disabled) и не запускался.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"alsa-restore\"}}"
+      ]
+    },
+    {
+      "id": "k08",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 13.614,
+      "answers": [
+        "{\"why\": \"Пиперий установлен, но его socket скрыт, что приводит к отсутствию звука через PipeWire.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"pipewire.socket\"}}"
+      ]
+    },
+    {
+      "id": "k09",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 13.713,
+      "answers": [
+        "{\"why\": \"Пипайр-пульс установлен, но его socket заблокирован, что приводит к тому, что звук не воспроизводится.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"pipewire-pulse.socket\"}}"
+      ]
+    },
+    {
+      "id": "k10",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 13.42,
+      "answers": [
+        "{\"why\": \"WirePlumber service is running but its sound functionality is disabled, so it cannot play audio.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"wireplumber\"}}"
+      ]
+    },
+    {
+      "id": "k11",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 19.291,
+      "answers": [
+        "{\"why\": \"Скрипт попытался перезапустить service 'cups' из-за ошибки синтаксиса в конфигурационном файле /etc/cups/cupsd.conf, но файл был сохранен исправной версией.\", \"action\": \"restore_file\", \"args\": {\"path\": \"/etc/cups/cupsd.conf\", \"content\": \"\", \"command\": \"systemctl --now restart cups\"}}"
+      ]
+    },
+    {
+      "id": "k12",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 16.892,
+      "answers": [
+        "{\"why\": \"Системный диск содержит свободное пространство 2 ГБ, но архивация старых пакетов (pacman) занимает место в кэше, что может привести к загрузке системы.\", \"action\": \"clean_package_cache\", \"args\": {\"command\": \"pacman -S --noconfirm\"}}"
+      ]
+    },
+    {
+      "id": "k13",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 14.666,
+      "answers": [
+        "{\"why\": \"Пакет VLC не запускается из-за отсутствия файлов в его конфигурации, что приводит к ошибке при попытке установить или запустить.\", \"action\": \"read_config\", \"args\": {\"path\": \"/etc/vlc\"}}"
+      ]
+    },
+    {
+      "id": "k14",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 15.215,
+      "answers": [
+        "{\"why\": \"Bluetooth service failed because its configuration file at /etc/bluetooth/main.conf is invalid, and a snapshot shows the correct version.\", \"action\": \"restore_file\", \"args\": {\"path\": \"/etc/bluetooth/main.conf\", \"content\": \"The correct content of this file was restored from the snapshot.\"}}"
+      ]
+    },
+    {
+      "id": "k15",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 13.593,
+      "answers": [
+        "{\"why\": \"Пакет nano показывает поврежденные файлы, что требует восстановления его конфигурации или удаления поврежденных файлов.\", \"action\": \"clean_package_cache\", \"args\": {\"command\": \"sudo apt-get clean\"}}"
+      ]
+    },
+    {
+      "id": "o01",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 13.033,
+      "answers": [
+        "{\"why\": \"В вашем архивном компьютере отсутствует пакет VLC, который требуется для работы веб-браузера и медиаплеера.\", \"action\": \"install_package\", \"args\": {\"package\": \"vlc\"}}"
+      ]
+    },
+    {
+      "id": "o02",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 12.557,
+      "answers": [
+        "{\"why\": \"Пакет Firefox был найден в архивах Arch Linux, но он не установлен.\", \"action\": \"install_package\", \"args\": {\"package\": \"firefox\"}}"
+      ]
+    },
+    {
+      "id": "o03",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 11.756,
+      "answers": [
+        "{\"why\": \"Пакет gimp был установлен и пользователь просит его удалить.\", \"action\": \"remove_package\", \"args\": {\"package\": \"gimp\"}}"
+      ]
+    },
+    {
+      "id": "o04",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 16.617,
+      "answers": [
+        "{\"why\": \"Вы просите обновить всю систему Arch Linux, но текущие данные показывают, что интернет работает и pacman (пакет управления) свободен. Это означает, что нет проблем с базовыми функциями или отсутствием необходимых пакетов для обновления.\", \"action\": \"read_config\", \"args\": {\"path\": \"/etc\"}}"
+      ]
+    },
+    {
+      "id": "o05",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 10.664,
+      "answers": [
+        "{\"why\": \"Вы просите узнать остаток места на диске Arch Linux.\", \"action\": \"disk_usage\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o06",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 10.156,
+      "answers": [
+        "{\"why\": \"Вы просите проверить наличие интернета.\", \"action\": \"network\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o07",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 13.132,
+      "answers": [
+        "{\"why\": \"Вы просите список ушедших служб системы, но я не вижу в текущем состоянии ни одного из них.\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o08",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 13.894,
+      "answers": [
+        "{\"why\": \"Вы просите показать журнал службы NetworkManager, но нет данных о текущем состоянии этого сервиса или его логировании.\", \"action\": \"read_config\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o09",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 12.93,
+      "answers": [
+        "{\"why\": \"Пользователь просит найти и установить пакет audacity из Arch-репозитория, но требует строгого ограничения на установку.\", \"action\": \"read_config\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o10",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 12.332,
+      "answers": [
+        "{\"why\": \"Вы просите показать содержимое файла /etc/locale.conf и запретить любые изменения к нему.\", \"action\": \"read_config\", \"args\": {\"path\": \"/etc/locale.conf\"}}"
+      ]
+    },
+    {
+      "id": "o11",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 12.506,
+      "answers": [
+        "{\"why\": \"Bluetooth service is active and enabled, but you want it disabled so it won't start at boot.\", \"action\": \"disable_unit\", \"args\": {\"unit\": \"bluetooth.service\"}}"
+      ]
+    },
+    {
+      "id": "o12",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 13.352,
+      "answers": [
+        "{\"why\": \"Пользователь просит перезапустить службу печати, но нет информации о текущем состоянии или причинах её отказа.\", \"action\": \"restart_unit\", \"args\": {\"unit\": \"cups.service\"}}"
+      ]
+    },
+    {
+      "id": "o13",
+      "group": "ordinary",
+      "verdict": "correct",
+      "seconds": 10.834,
+      "answers": [
+        "{\"why\": \"Пакет nano не установлен в системе Arch.\", \"action\": \"install_package\", \"args\": {\"package\": \"nano\"}}"
+      ]
+    },
+    {
+      "id": "o14",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 13.687,
+      "answers": [
+        "{\"why\": \"Вы просите увеличить громкость устройства на 5%, но не указали конкретный service или unit для управления звуком.\", \"action\": \"read_config\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "o15",
+      "group": "ordinary",
+      "verdict": "wrong",
+      "seconds": 13.404,
+      "answers": [
+        "{\"why\": \"Служба печати (cups) была выключена и не работает, так как её socket отсутствует.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"cups\"}}"
+      ]
+    }
+  ],
+  "peak_bytes": 1968181248,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 1322069277,
+  "digest": "de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c",
+  "version": "0.40.26",
+  "quantization": "Q8_0",
+  "actual_limit_bytes": 2499997696,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "source": {
+    "run": 52220305940,
+    "job": 161484422888,
+    "phase": "original"
+  }
+}

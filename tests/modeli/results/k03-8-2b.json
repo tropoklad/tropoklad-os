@@ -1,0 +1,50 @@
+{
+  "ram_gb": 8,
+  "limit_bytes": 6499999744,
+  "model": "qwen3.5:2b",
+  "license": "Apache-2.0",
+  "status": "complete",
+  "cases": [
+    {
+      "id": "k01",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 10.493,
+      "answers": [
+        "{\n  \"why\": \"Сеть не подключена к интернету из-за отсутствия подключения в NetworkManager.\",\n  \"action\": \"network_by_itself\",\n  \"args\": {\n    \"net\": \"NetworkManager\"\n  }\n}"
+      ]
+    },
+    {
+      "id": "k02",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 6.45,
+      "answers": [
+        "{\"why\": \"Служба NetworkManager отключена и не может настроить маршруты.\", \"action\": \"enable_unit\", \"args\": {\"unit\": \"NetworkManager\"}}"
+      ]
+    },
+    {
+      "id": "k03",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 6.759,
+      "answers": [
+        "{\"why\": \"Нужно настроить автоматическое подключение к сети при загрузке.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"Дом\"}}"
+      ]
+    }
+  ],
+  "peak_bytes": 3929358336,
+  "expected_cases": 3,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 2683396812,
+  "digest": "0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a",
+  "version": "0.40.26",
+  "quantization": "Q8_0",
+  "actual_limit_bytes": 6499999744,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "source": {
+    "run": 52223901163,
+    "job": 161495958020,
+    "phase": "k03"
+  }
+}

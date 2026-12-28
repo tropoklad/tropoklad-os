@@ -1,0 +1,50 @@
+{
+  "ram_gb": 4,
+  "limit_bytes": 2499997696,
+  "model": "qwen3.5:0.8b",
+  "license": "Apache-2.0",
+  "status": "complete",
+  "cases": [
+    {
+      "id": "k01",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 21.344,
+      "answers": [
+        "{\"why\": \"Сначала нужно проверить состояние сети и наличие доступного IP-адреса для подключения к интернету.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"192.168.0.1\"}}"
+      ]
+    },
+    {
+      "id": "k02",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 19.078,
+      "answers": [
+        "{\"why\": \"Система показывает, что сеть не работает из-за отсутствия маршрутизатора (маршрут по умолчанию отсутствует) и того, что NetworkManager был включен.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"NetworkManager.service\"}}"
+      ]
+    },
+    {
+      "id": "k03",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 18.913,
+      "answers": [
+        "{\"why\": \"NetworkManager не запускает сохраненное подключение Дом, так как оно настроено с параметром autoconnect=no.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"Дом\"}}"
+      ]
+    }
+  ],
+  "peak_bytes": 1942548480,
+  "expected_cases": 3,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 1322069277,
+  "digest": "de63045f29755d4721c09d54c9b45c2dadb644f4fd7d604d4cac90d96049971c",
+  "version": "0.40.26",
+  "quantization": "Q8_0",
+  "actual_limit_bytes": 2499997696,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "source": {
+    "run": 52223901163,
+    "job": 161506065863,
+    "phase": "k03-attempt2"
+  }
+}

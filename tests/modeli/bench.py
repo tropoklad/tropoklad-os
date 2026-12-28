@@ -119,6 +119,7 @@ def run(ram, name, out, image, selected=CASES):
     record(path, row)
     containers = []
     volume = None
+    container = None
     try:
         # Никаких GPU, host-монтов, privileged или внешних портов.
         docker("pull", image)
@@ -169,6 +170,12 @@ def run(ram, name, out, image, selected=CASES):
         row["status"] = "complete"
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError, StopIteration) as error:
         row["error"] = str(error)[-2000:]
+        if container:
+            # При отказе загрузки до первого ответа не теряем данные cgroup, если контейнер ещё жив.
+            with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+                row["peak_bytes"] = int(docker("exec", container, "cat", "/sys/fs/cgroup/memory.peak"))
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                row["memory_events"] = docker("exec", container, "cat", "/sys/fs/cgroup/memory.events")
         if containers:
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 row["container_logs"] = docker("logs", "--tail", "30", containers[-1])[-4000:]

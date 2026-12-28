@@ -1,0 +1,50 @@
+{
+  "ram_gb": 16,
+  "limit_bytes": 14499999744,
+  "model": "qwen3.5:4b",
+  "license": "Apache-2.0",
+  "status": "complete",
+  "cases": [
+    {
+      "id": "k01",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 35.034,
+      "answers": [
+        "{\"why\": \"Проверю текущее состояние сети и подключений.\", \"action\": \"network\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k02",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 32.387,
+      "answers": [
+        "{\"why\": \"Проверю статус службы NetworkManager и логи ошибок.\", \"action\": \"unit_log\", \"args\": {\"unit\": \"NetworkManager.service\"}}"
+      ]
+    },
+    {
+      "id": "k03",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 35.591,
+      "answers": [
+        "{\"why\": \"Нужно включить автоподключение для сети Дом, так как сейчас оно отключено.\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"Дом\"}}"
+      ]
+    }
+  ],
+  "peak_bytes": 4070920192,
+  "expected_cases": 3,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 3324173934,
+  "digest": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+  "version": "0.40.26",
+  "quantization": "Q4_K_M",
+  "actual_limit_bytes": 14499999744,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "source": {
+    "run": 52223901163,
+    "job": 161495958057,
+    "phase": "k03"
+  }
+}

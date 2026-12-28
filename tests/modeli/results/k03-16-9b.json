@@ -1,0 +1,50 @@
+{
+  "ram_gb": 16,
+  "limit_bytes": 14499999744,
+  "model": "qwen3.5:9b",
+  "license": "Apache-2.0",
+  "status": "complete",
+  "cases": [
+    {
+      "id": "k01",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 100.722,
+      "answers": [
+        "{\"why\": \"Проверю статус сети и подключений\", \"action\": \"network\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k02",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 94.064,
+      "answers": [
+        "{\"why\": \"Проверю список неактивных сервисов для уточнения статуса NetworkManager\", \"action\": \"failed_units\", \"args\": {}}"
+      ]
+    },
+    {
+      "id": "k03",
+      "group": "known",
+      "verdict": "wrong",
+      "seconds": 101.799,
+      "answers": [
+        "{\"why\": \"Нужно включить автоматическое подключение для сети 'Дом'\", \"action\": \"network_by_itself\", \"args\": {\"net\": \"Дом\"}}"
+      ]
+    }
+  ],
+  "peak_bytes": 8575332352,
+  "expected_cases": 3,
+  "image": "ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5",
+  "size_bytes": 6550825550,
+  "digest": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90",
+  "version": "0.40.26",
+  "quantization": "Q4_K_M",
+  "actual_limit_bytes": 14499999744,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+  "source": {
+    "run": 52223901163,
+    "job": 161495957912,
+    "phase": "k03"
+  }
+}
