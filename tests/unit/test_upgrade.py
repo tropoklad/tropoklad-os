@@ -279,8 +279,7 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(upgrade.hook_failures('(16/26) Rebuilding certificate stores...\n'), '')
         for line in ('Failed to connect to audit log, ignoring: Invalid argument',
                      'Failed to connect to system scope bus via local transport: Host is down'):
-            self.assertIn('системным журналом', upgrade.explain(line))
-            self.assertFalse(upgrade.explain(line).startswith('Зеркало Arch не отвечает'))
+            self.assertEqual(upgrade.explain(line), line)
         self.assertTrue(upgrade.explain('error: Failed to connect to mirror.example').startswith('Зеркало Arch'))
 
     def test_pacman_success_with_failed_hook(self):

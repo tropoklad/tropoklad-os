@@ -65,8 +65,6 @@ def explain(output):
         (r'timed out|timeout|failed to connect(?! to (?:audit log|system scope bus))|'
          r'could not connect|returned error: (404|5\d\d)|connection refused',
          'Зеркало Arch не отвечает. Повтори позже или выбери другое зеркало.'),
-        (r'failed to connect to (?:audit log|system scope bus)',
-         'Не удалось связаться с системным журналом или службой systemd. Это не ошибка зеркала Arch.'),
         (r'unable to lock database', BUSY),
     ):
         if re.search(pattern, output, re.I):
