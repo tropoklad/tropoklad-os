@@ -385,8 +385,28 @@ def enable_status(unit):
     return sh(*_manager(unit), "is-enabled", unit, errors=False).out.strip()
 
 
+def _pulse_compat():
+    """Имя протокола означает сокет PipeWire только при подтверждённой единственной реализации."""
+    packages = sh("pacman", "-Qq", errors=False)
+    installed = set(packages.out.splitlines())
+    if not packages.ok or "pipewire-pulse" not in installed or {"pulseaudio", "pulseaudio-git"} & installed:
+        raise Refused("pulseaudio: не удалось однозначно определить службу звука; укажи точное имя")
+    for manager in (("systemctl",), _manager("pipewire-pulse.socket")):
+        for unit in ("pulseaudio.service", "pulseaudio.socket"):
+            state = sh(*manager, "show", "-p", "LoadState", "--value", unit, errors=False, timeout=15)
+            # Пустой ответ, нет сеанса или ошибка связи с systemd — не доказательство отсутствия службы.
+            if state.code not in (0, 1) or state.out.strip() != "not-found":
+                raise Refused("pulseaudio: есть другая служба звука или её не удалось проверить; укажи точное имя")
+    return "pipewire-pulse.socket"
+
+
 def check_enable(a):
     unit = _unit(a)
+    if a.get("unit", "").strip() == "pulseaudio":
+        # Если точная системная служба существует, сохраняем прежнее значение имени.
+        if sh("systemctl", "cat", unit).ok:
+            return {"unit": unit}
+        unit = _pulse_compat()
     if unit in SESSION_AUDIO:
         if enable_status(unit) not in ("disabled", "masked", "masked-runtime", "enabled"):
             raise Refused(f"не нашёл {unit} в сеансе пользователя")
@@ -687,7 +707,8 @@ ALL: dict[str, Action] = {x.name: x for x in (
     Action("restart_unit", "restart a service", ("unit",), check_unit, _restart,
            "перезапустить {unit}", change=True, auto=True),
     Action("restore_file", "put back the previous version of a config file from a snapshot, "
-           "then restart unit if given; best fix when a config was broken", ("path", "unit"),
+           "then restart unit if given; for a broken service specify BOTH the exact file path and its unit; "
+           "omit unit only for restoring the file alone", ("path", "unit"),
            check_restore, _restore, "вернуть прежний {path} из снимка", change=True, auto=True),
     Action("install_package", "install a package from the Arch repositories", ("package",),
            check_repo_package, _install, "установить {package}", change=True, auto=True),
@@ -696,7 +717,8 @@ ALL: dict[str, Action] = {x.name: x for x in (
     Action("clean_package_cache", "delete old downloaded packages to free space", (), check_none, _clean,
            "удалить старые скачанные пакеты", change=True, auto=True),
 
-    Action("enable_unit", "start a service now and at every boot, also when it is masked", ("unit",), check_enable, _enable,
+    Action("enable_unit", "start a service now and at every boot, also when it is masked; use the exact unit from diagnostics "
+           "(for PipeWire PulseAudio compatibility use pipewire-pulse.socket)", ("unit",), check_enable, _enable,
            "включить {unit}", change=True),
     Action("network_by_itself", "let one saved connection come up by itself at every boot; take net from network", ("net",),
            check_net, _connect_itself, "подключать эту сеть самой при включении", change=True),
@@ -715,7 +737,9 @@ ALL: dict[str, Action] = {x.name: x for x in (
            "обновить всю систему", change=True),
     Action("write_config", "write the whole text of one file in /etc, then restart unit if given",
            ("path", "content", "unit"), check_write, _write, "записать {path}", change=True),
-    Action("run_command", "any shell command, only when nothing above fits", ("command",),
+    Action("run_command", "any shell command, only when nothing above fits; distinguish relative and absolute values "
+           "(wpctl set-volume: 10%+ increases by 10 percentage points, 10%- decreases, 10% sets the absolute level)",
+           ("command",),
            check_command, _command, "выполнить: {command}", change=True),
     Action("merge_defaults", "", ("file",), check_defaults, _merge_defaults,
            "добавить новые настройки в {file}", change=True, menu=False),
