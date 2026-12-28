@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
 import org.kde.layershell as LayerShell
+import org.kde.taskmanager as TaskManager
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasma5support as P5
 import org.kde.plasma.plasmoid
@@ -288,6 +289,27 @@ PlasmoidItem {
             small: root.small
             visible: !above.visible
         }
+        LayerGate {
+            id: layerGate
+            busy: root.busy && !root.small && !!place.Window.window
+            important: false
+            overlay: Qt.rect(place.Screen.virtualX + above.at.x, place.Screen.virtualY + above.at.y, here.width, here.height)
+            roles: ({ app: TaskManager.AbstractTasksModel.AppId, launcher: TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon,
+                      window: TaskManager.AbstractTasksModel.IsWindow, minimized: TaskManager.AbstractTasksModel.IsMinimized,
+                      geometry: TaskManager.AbstractTasksModel.Geometry })
+            taskSource: Component {
+                TaskManager.TasksModel {
+                    property TaskManager.VirtualDesktopInfo desks: TaskManager.VirtualDesktopInfo {}
+                    property TaskManager.ActivityInfo activities: TaskManager.ActivityInfo {}
+                    groupMode: TaskManager.TasksModel.GroupDisabled
+                    filterByVirtualDesktop: true
+                    virtualDesktop: desks.currentDesktop
+                    filterByActivity: true
+                    activity: activities.currentActivity
+                }
+            }
+        }
+
         Window {
             id: above
 
@@ -295,7 +317,7 @@ PlasmoidItem {
                 ? place.parent.mapToItem(null, place.x + here.x, place.y + here.y) : Qt.point(0, 0)
 
             screen: (place.Window.window as Window)?.screen ?? null
-            visible: root.busy && !root.small && !!place.Window.window
+            visible: layerGate.raised
             width: here.width
             height: here.height
             color: "transparent"
