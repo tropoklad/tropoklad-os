@@ -105,7 +105,9 @@ sealed class Nook : Form, IScreen
     readonly Bitmap _hero = Picture("hero.png"), _desk = Picture("desk.png");
     readonly Paper _paper = new() { BackColor = Glass, Name = "Ответ" };
     readonly TextBox _field = new() { BorderStyle = BorderStyle.None, BackColor = Glass, ForeColor = Pale, AccessibleName = "Просьба для Тропо" };
-    readonly Button _yes, _no, _stop, _wipe, _fold, _away;
+    readonly Button _yes, _no, _stop, _wipe, _fold, _away, _voice;
+    VoiceTurn? _voiceTurn;
+    bool _recognizing, _voiceDiscard;
     readonly System.Windows.Forms.Timer _step = new(), _second = new() { Interval = 1000 };
     readonly NotifyIcon? _tray;
     readonly ContextMenuStrip _menu = new();
@@ -148,7 +150,8 @@ sealed class Nook : Form, IScreen
         _wipe = Make("Убрать", "Убрать ответ", () => { _paper.Wipe(); Mood("sleep"); });
         _fold = Make("–", "Свернуть", () => Fold(true));
         _away = Make("×", "Убрать к часам", Away);
-        Controls.AddRange(new Control[] { _field, _yes, _no, _stop, _wipe, _fold, _away, _paper });
+        _voice = Make("Голос", "Начать голосовой ввод", Speak);
+        Controls.AddRange(new Control[] { _field, _yes, _no, _stop, _wipe, _fold, _away, _voice, _paper });
         _field.KeyDown += (_, e) =>
         {
             if (e.KeyCode != Keys.Enter) return;
@@ -164,6 +167,7 @@ sealed class Nook : Form, IScreen
             _tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath), Text = "Тропо", Visible = true, ContextMenuStrip = _menu };
             _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Appear(); };
             SystemEvents.DisplaySettingsChanged += Moved;
+            SystemEvents.SessionSwitch += SessionChanged;
             Greet();
         }
         else Demo(demo);
@@ -215,6 +219,11 @@ sealed class Nook : Form, IScreen
 
     void Moved(object sender, EventArgs e) => Later(Arrange);
 
+    void SessionChanged(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionLogoff) Later(CancelVoice);
+    }
+
     /// <summary>Свёрнутый: только он сам, без стола, прозрачное вокруг.</summary>
     static readonly Rectangle Bust = new(0, 20, 38, 43);
 
@@ -238,12 +247,12 @@ sealed class Nook : Form, IScreen
             foreach (Control control in Controls) control.Font = _font;
             old?.Dispose();
         }
-        bool low = Asks || Busy || Told;
-        _paper.Bounds = new(P(8), P(8), P(76), P(low ? 38 : 46));
+        _paper.Bounds = new(P(8), P(8), P(76), P(38)); // место для кнопок, в том числе голосового ввода
         _paper.Edge = P(1);
         _yes.Bounds = new(P(8), P(47), P(16), P(8));
         _no.Bounds = new(P(26), P(47), P(16), P(8));
         _wipe.Bounds = _stop.Bounds = new(P(64), P(47), P(20), P(8));
+        _voice.Bounds = new(P(8), P(47), P(24), P(8));
         _fold.Bounds = new(P(110), P(1.5), P(8), P(6));
         _away.Bounds = new(P(119), P(1.5), P(8), P(6));
         _field.Bounds = new(P(6), P(67.5) - _field.PreferredHeight / 2, P(82), _field.PreferredHeight);
@@ -258,8 +267,13 @@ sealed class Nook : Form, IScreen
     void Buttons()
     {
         _yes.Visible = _no.Visible = Asks && !_small;
-        _stop.Visible = Busy && !_small;
-        _wipe.Visible = Told && !_small;
+        _stop.Visible = (Busy || _voiceTurn != null) && !_small;
+        _wipe.Visible = Told && _voiceTurn == null && !_small;
+        _voice.Visible = !_working && _wait == Wait.None && !_small;
+        _voice.Enabled = !_recognizing;
+        _voice.Text = _voiceTurn == null ? "Голос" : "Готово";
+        _voice.AccessibleName = _voiceTurn == null ? "Начать голосовой ввод" : "Закончить запись";
+        _field.Enabled = _voiceTurn == null;
         bool near = !_small && Bounds.Contains(Cursor.Position);
         _fold.Visible = _away.Visible = near;
         _field.UseSystemPasswordChar = _wait == Wait.Secret;
@@ -274,6 +288,7 @@ sealed class Nook : Form, IScreen
 
     void Fold(bool small)
     {
+        if (small) CancelVoice();
         _small = small;
         Buttons();
         Keep();
@@ -290,6 +305,7 @@ sealed class Nook : Form, IScreen
 
     void Away()
     {
+        CancelVoice();
         Hide();
         _tray?.ShowBalloonTip(4000, "Тропо", "Я тут, у часов. Нажми на значок, и вернусь.", ToolTipIcon.None);
     }
@@ -359,7 +375,7 @@ sealed class Nook : Form, IScreen
         ToolStripMenuItem top = Item("Поверх окон", () => { TopMost = !TopMost; Keep(); });
         ToolStripMenuItem start = Item("Появляться вместе с Windows", () => Pet.Autostart = !Pet.Autostart);
         _menu.Items.Add(new ToolStripSeparator());
-        Item("Подключить нейросеть", () => { Appear(); Begin("ключ"); });
+        Item("Подключить нейросеть", () => { CancelVoice(); Appear(); Begin("ключ"); });
         Item("Открыть терминал", Pet.Terminal);
         _menu.Items.Add(new ToolStripSeparator());
         Item("Выйти", Close);
@@ -384,7 +400,9 @@ sealed class Nook : Form, IScreen
     {
         if (disposing)
         {
+            _voiceTurn?.Cancel();
             SystemEvents.DisplaySettingsChanged -= Moved;
+            SystemEvents.SessionSwitch -= SessionChanged;
             _tray?.Dispose();
             _step.Dispose();
             _second.Dispose();
@@ -431,7 +449,7 @@ sealed class Nook : Form, IScreen
         }
         // Игра или фильм на весь экран: уходим и сами возвращаемся.
         bool full = !_working && Win.FullScreen;
-        if (full && Visible) { Hide(); _shaded = true; }
+        if (full && Visible) { CancelVoice(); Hide(); _shaded = true; }
         else if (!full && _shaded) { Show(); _shaded = false; }
         if (_fold.Visible && !Bounds.Contains(Cursor.Position)) Buttons();
         if (!Visible || _small || _reading) return;
@@ -529,6 +547,7 @@ sealed class Nook : Form, IScreen
 
     void Send()
     {
+        if (_voiceTurn != null) return;
         string text = _field.Text.Trim();
         if (_wait != Wait.None)
         {
@@ -541,11 +560,84 @@ sealed class Nook : Form, IScreen
         Begin(text);
     }
 
+    void Speak()
+    {
+        if (_voiceTurn is { } current)
+        {
+            if (!_recognizing) current.Finish();
+            return;
+        }
+        if (_working || _wait != Wait.None) return;
+        if (_field.Text.Trim() != "")
+        {
+            _paper.Add("Сначала отправь или очисти написанное в поле.", Amber);
+            Buttons();
+            return;
+        }
+        if (!Voice.Ready)
+        {
+            _paper.Add("Для голоса нужен отдельный TinyASR. Пока он не установлен, пиши словами.", Amber);
+            Buttons();
+            return;
+        }
+        var turn = new VoiceTurn();
+        _voiceTurn = turn;
+        _recognizing = _voiceDiscard = false;
+        _paper.Busy = "Микрофон открыт. Готово — закончить, Стоп — отменить";
+        Mood("listen");
+        Buttons();
+        new Thread(() => turn.Run(() => Later(() =>
+        {
+            if (_voiceTurn != turn || _voiceDiscard) return;
+            _recognizing = true;
+            _paper.Busy = "Разбираю голос, микрофон закрыт";
+            Buttons();
+        }), (text, error) => Later(() =>
+        {
+            if (_voiceTurn != turn) return;
+            _voiceTurn = null;
+            _recognizing = false;
+            _paper.Busy = "";
+            if (_voiceDiscard) text = error = "";
+            if (error != "") _paper.Add(error, Amber);
+            if (text != "")
+            {
+                _field.Text = text; // Только черновик, не вызываем Send, Begin или Give.
+                _field.SelectionStart = _field.TextLength;
+                _paper.Add("Проверь слова в поле и сам нажми Enter.", Mint);
+            }
+            Mood(error == "" ? "sleep" : "trouble");
+            Buttons();
+            if (Visible && !_small) _field.Focus();
+        }))) { IsBackground = true, Name = "голос" }.Start();
+    }
+
+    void CancelVoice()
+    {
+        if (_voiceTurn == null) return;
+        _voiceDiscard = true;
+        _voiceTurn.Cancel();
+        // Не запускаем новую запись, пока старая не освободила микрофон.
+        _recognizing = true;
+        _paper.Busy = "Останавливаю голос";
+        Buttons();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape && _voiceTurn != null)
+        {
+            CancelVoice();
+            e.SuppressKeyPress = true;
+        }
+        base.OnKeyDown(e);
+    }
+
     volatile bool _brainBusy;
 
     void Begin(string text)
     {
-        if (_working) return;
+        if (_working || _voiceTurn != null) return;
         _brain.Load();   // ключ могли сменить в терминале
         _paper.Wipe();
         _paper.Add("› " + Memory.Hide(text), Dim);
@@ -615,6 +707,7 @@ sealed class Nook : Form, IScreen
 
     void Halt()
     {
+        CancelVoice();
         _brain.Cancel();
         if (_wait != Wait.None) Give(null);
     }

@@ -792,6 +792,7 @@ Check("два окна: замок только на время дела, а м�
 });
 
 MalyshTests.Run(Check, folder);
+VoiceTests.Run(Check);
 GateTests.Run(Check, folder, (gate, answers) =>
 {
     var screen = new FakeScreen(answers);
