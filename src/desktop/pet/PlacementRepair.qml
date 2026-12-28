@@ -7,6 +7,12 @@ Item {
     id: repair
 
     required property Item applet
+    property string widgetName: "Малыша"
+    property bool allowShrink: false
+    property real minimumWidth: 0
+    property real minimumHeight: 0
+    // «Находки» уступают место Малышу; сами его никогда не двигают.
+    property bool petFirst: false
     readonly property var container: locate()
     readonly property var layout: container ? container.layout : null
     readonly property string transition: layout ? String(layout.configKey) + ":" + applet.Screen.name : ""
@@ -19,6 +25,7 @@ Item {
     property var pending: null
     property bool returning: false
     property int waits: 0
+    property double deadline: 0
 
     function locate() {
         for (let p = applet; p; p = p.parent) {
@@ -71,16 +78,17 @@ Item {
             settle.restart();
     }
 
-    function nearest(c, area) {
+    function nearest(c, area, width, height, budget) {
         const stepX = area.cellWidth, stepY = area.cellHeight;
-        const maxX = area.width - c.width, maxY = area.height - c.height;
+        const maxX = area.width - width, maxY = area.height - height;
         if (!(stepX > 0 && stepY > 0 && maxX >= 0 && maxY >= 0))
             return null;
         const nx = Math.floor(maxX / stepX), ny = Math.floor(maxY / stepY);
         // Ограничены сеткой и одной попыткой; не перебираем бесконечно
         // незнакомую раскладку с бессмысленным шагом.
-        if (!Number.isFinite(nx + ny) || (nx + 1) * (ny + 1) > 100000)
+        if (!Number.isFinite(nx + ny) || (nx + 1) * (ny + 1) > budget.left)
             return null;
+        budget.left -= (nx + 1) * (ny + 1);
         const candidates = [];
         for (let iy = 0; iy <= ny; ++iy) {
             for (let ix = 0; ix <= nx; ++ix) {
@@ -92,8 +100,52 @@ Item {
         candidates.sort((a, b) => a.score - b.score || Math.abs(a.x - c.x) - Math.abs(b.x - c.x)
                         || a.x - b.x || a.y - b.y);
         for (const p of candidates) {
-            if (area.isRectAvailable(p.x, p.y, c.width, c.height))
-                return p;
+            if (area.isRectAvailable(p.x, p.y, width, height))
+                return {x: p.x, y: p.y, width: width, height: height};
+        }
+        return null;
+    }
+
+    function priorityClear(area): bool {
+        if (!petFirst) return true;
+        for (let i = 0; i < area.children.length; ++i) {
+            const other = area.children[i];
+            if (other === container || other.parent !== area || other.layout !== area)
+                continue;
+            const name = other.applet?.plasmoid?.pluginName
+                ?? other.contentItem?.plasmoid?.pluginName;
+            if (name === "org.tropoklad.pet" && area.itemIsManaged(other) !== true)
+                return false;
+        }
+        return true;
+    }
+
+    function choose(c, area) {
+        const budget = {left: 100000};
+        const exact = nearest(c, area, c.width, c.height, budget);
+        if (exact || !allowShrink) return exact;
+        const sx = area.cellWidth, sy = area.cellHeight;
+        if (!(sx > 0 && sy > 0 && minimumWidth > 0 && minimumHeight > 0))
+            return null;
+        // Минимум берём из реального Layout виджета плюс поля контейнера,
+        // округляя вверх по сетке. Размер не увеличиваем ни по одной оси.
+        const minW = Math.ceil((minimumWidth + (c.leftPadding || 0) + (c.rightPadding || 0)) / sx);
+        const minH = Math.ceil((minimumHeight + (c.topPadding || 0) + (c.bottomPadding || 0)) / sy);
+        const maxW = Math.floor(Math.min(c.width, area.width) / sx);
+        const maxH = Math.floor(Math.min(c.height, area.height) / sy);
+        if (![minW, minH, maxW, maxH].every(Number.isFinite)
+                || minW > maxW || minH > maxH || (maxW-minW+1)*(maxH-minH+1) > 10000)
+            return null;
+        const sizes = [];
+        for (let w = minW; w <= maxW; ++w)
+            for (let h = minH; h <= maxH; ++h)
+                sizes.push({width: w*sx, height: h*sy});
+        // Сохраняем наибольшую площадь; при равенстве — ширину текста.
+        sizes.sort((a,b) => b.width*b.height - a.width*a.height || b.width-a.width);
+        for (const size of sizes) {
+            if (budget.left <= 0) break;
+            const fit = nearest(c, area, size.width, size.height, budget);
+            if (fit) return fit;
         }
         return null;
     }
@@ -109,9 +161,9 @@ Item {
                 || fits(c.x, c.y, c.width, c.height, area)
                 || area.itemIsManaged(c) !== false)
             return;
-        const target = nearest(c, area);
+        const target = priorityClear(area) ? choose(c, area) : null;
         if (!target) {
-            console.warn("Тропо: для Малыша нет свободного места в новой раскладке.");
+            console.warn("Тропо: для " + widgetName + " нет свободного места в новой раскладке.");
             return;
         }
 
@@ -121,10 +173,13 @@ Item {
         pending = {c: c, area: area, key: transition,
                    areaWidth: area.width, areaHeight: area.height,
                    cellWidth: area.cellWidth, cellHeight: area.cellHeight,
-                   width: c.width, height: c.height,
+                   width: target.width, height: target.height,
                    x: target.x, y: target.y, oldX: c.x, oldY: c.y,
                    oldWidth: c.width, oldHeight: c.height};
         waits = 0;
+        deadline = Date.now() + 2000;
+        if (c.width !== target.width) c.width = target.width;
+        if (c.height !== target.height) c.height = target.height;
         c.x = target.x;
         c.y = target.y;
         travel.start();
@@ -139,6 +194,7 @@ Item {
         if (!p) return;
         returning = true;
         waits = 0;
+        deadline = Date.now() + 2000;
         p.c.width = p.oldWidth;
         p.c.height = p.oldHeight;
         p.c.x = p.oldX;
@@ -162,12 +218,12 @@ Item {
         const w = returning ? p.oldWidth : p.width, h = returning ? p.oldHeight : p.height;
         if (!closeTo(c.x, x) || !closeTo(c.y, y)
                 || !closeTo(c.width, w) || !closeTo(c.height, h)) {
-            if (++waits < 40) return;
+            if (++waits < 40 && Date.now() < deadline) return;
             if (returning) {
-                console.warn("Тропо: раскладка не вернула прежнее место Малыша.");
+                console.warn("Тропо: раскладка не вернула прежнее место " + widgetName + ".");
                 cancelPending();
             } else {
-                console.warn("Тропо: раскладка не приняла координаты Малыша.");
+                console.warn("Тропо: раскладка не приняла координаты " + widgetName + ".");
                 restorePending();
             }
             return;
@@ -177,21 +233,24 @@ Item {
         // Сетка могла измениться за время анимации, занимаем только
         // всё ещё свободное место именно нашего контейнера.
         if (!fits(c.x, c.y, c.width, c.height, area)
-                || !area.isRectAvailable(x, y, w, h)) {
+                || !priorityClear(area) || !area.isRectAvailable(x, y, w, h)
+                || (allowShrink && (w < minimumWidth + (c.leftPadding || 0) + (c.rightPadding || 0)
+                    || h < minimumHeight + (c.topPadding || 0) + (c.bottomPadding || 0)))) {
+            console.warn("Тропо: место для " + widgetName + " изменилось во время переноса.");
             restorePending();
             return;
         }
         try {
             area.positionItem(c);
         } catch (error) {
-            console.warn("Тропо: раскладка отказалась разместить Малыша.");
+            console.warn("Тропо: раскладка отказалась разместить " + widgetName + ".");
         }
         if (!area.itemIsManaged(c)) {
-            console.warn("Тропо: раскладка не смогла вернуть Малыша.");
+            console.warn("Тропо: раскладка не смогла вернуть " + widgetName + ".");
             restorePending();
         } else {
             if (!fits(c.x, c.y, c.width, c.height, area))
-                console.warn("Тропо: раскладка назначила Малышу место за краем экрана.");
+                console.warn("Тропо: раскладка назначила " + widgetName + " место за краем экрана.");
             cancelPending();
         }
     }
@@ -214,7 +273,8 @@ Item {
 
     Timer {
         id: settle
-        interval: 500
+        // Малыш успевает завершить свой первый перенос до поиска места Находками.
+        interval: repair.petFirst ? 3000 : 500
         onTriggered: repair.repairOnce()
     }
 }

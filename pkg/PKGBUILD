@@ -76,6 +76,8 @@ package() {
         install -Dm644 -t "$share/plasma/plasmoids/org.tropoklad.$w/contents/ui" "$s/desktop/$w/main.qml"
     done
 
+    # Оба плазмоида используют один исходник исправления раскладки.
+    install -Dm644 -t "$share/plasma/plasmoids/org.tropoklad.finds/contents/ui" "$s/desktop/pet/PlacementRepair.qml"
     install -Dm644 -t "$share/plasma/plasmoids/org.tropoklad.pet" "$s/desktop/pet/metadata.json"
     install -Dm644 -t "$share/plasma/plasmoids/org.tropoklad.pet/contents/ui" "$s"/desktop/pet/*.{qml,png}
     install -Dm644 -t "$share/plasma/plasmoids/org.tropoklad.pet/contents/config" "$s/desktop/pet/main.xml"

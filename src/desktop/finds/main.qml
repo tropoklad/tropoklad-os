@@ -144,6 +144,15 @@ PlasmoidItem {
         Layout.minimumHeight: em * 18
         Layout.preferredWidth: em * 28
         Layout.preferredHeight: em * 40
+
+        PlacementRepair {
+            applet: root
+            widgetName: "Находок"
+            allowShrink: true
+            minimumWidth: card.Layout.minimumWidth
+            minimumHeight: card.Layout.minimumHeight
+            petFirst: true
+        }
         radius: 28
         color: "#f2081c16"
         border.color: "#438b6a"

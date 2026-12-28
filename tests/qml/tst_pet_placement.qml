@@ -192,6 +192,24 @@ Item {
             compare(scene.attempts,0);
         }
 
+        function test_animated_cancel_by_transition() {
+            scene.animateMoves = true;
+            scale150();
+            petContainer.managed = false;
+            tryVerify(() => repair.pending !== null, 1500);
+            grid.relayoutLock = true;
+            grid.width = 1920; grid.height = 1028;
+            grid.configKey = "ItemGeometries-1920x1080-second";
+            scene.animateMoves = false;
+            petContainer.x = 1360; petContainer.y = 688; petContainer.managed = true;
+            finds.x = 1472; finds.y = 80;
+            grid.relayoutLock = false;
+            tryCompare(repair,"armed",false);
+            compare(scene.attempts,0);
+            compare(petContainer.x,1360);
+            compare(petContainer.y,688);
+        }
+
         function test_saved_bad_rect_at_startup() {
             repair.destroy(); repair = null;
             scale150();
