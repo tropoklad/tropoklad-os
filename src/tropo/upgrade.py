@@ -62,8 +62,11 @@ def explain(output):
         (r'network is unreachable|operation too slow|connection reset|transfer closed|could not resolve host|'
          r'failure when receiving|partial file|connection was reset',
          'Прервалась связь. Проверь интернет и повтори.'),
-        (r'timed out|timeout|failed to connect|could not connect|returned error: (404|5\d\d)|connection refused',
+        (r'timed out|timeout|failed to connect(?! to (?:audit log|system scope bus))|'
+         r'could not connect|returned error: (404|5\d\d)|connection refused',
          'Зеркало Arch не отвечает. Повтори позже или выбери другое зеркало.'),
+        (r'failed to connect to (?:audit log|system scope bus)',
+         'Не удалось связаться с системным журналом или службой systemd. Это не ошибка зеркала Arch.'),
         (r'unable to lock database', BUSY),
     ):
         if re.search(pattern, output, re.I):
@@ -175,6 +178,79 @@ def news(since):
         except (TypeError, ValueError, OverflowError):
             continue
     return '\n'.join(['Arch предупреждает о ручных действиях:', *found]) if found else ''
+
+
+def advisories(since):
+    """Важные новости для отчёта, а не повод остановить обновление."""
+    try:
+        # Нужны именно установленные версии, не версии из свежей базы.
+        query = sh('pacman', '-Q', errors=False)
+        if not query.ok or not query.out.strip():
+            return ''
+        installed = {}
+        for line in query.out.splitlines():
+            if len(parts := line.split()) == 2:
+                installed[parts[0]] = parts[1]
+        with urlopen('https://archlinux.org/feeds/news/', timeout=5) as response:
+            feed = ET.fromstring(response.read(1024 * 1024))
+    except (OSError, ValueError, ET.ParseError, LookupError, HTTPException):
+        return ''
+    notes = []
+    foreign = None
+    for item in feed.iter('item'):
+        title = ' '.join(item.findtext('title', '').split())
+        link = item.findtext('link', '').strip()
+        if not link.startswith('https://archlinux.org/') or re.search(r'\bmanual intervention\b', title, re.I):
+            continue
+        if re.search(r'\bgcc-libs\b.*\b(?:replaced|split)\b', title, re.I):
+            try:
+                if parsedate_to_datetime(item.findtext('pubDate', '')).timestamp() <= since:
+                    continue
+                if foreign is None:
+                    result = sh('pacman', '-Qm', errors=False)
+                    foreign = result.ok and bool(result.out.strip())
+            except (OSError, TypeError, ValueError, OverflowError):
+                continue
+            if foreign:
+                notes.append('Arch меняет gcc-libs. Проверь обновления пакетов, установленных не из репозиториев.\n' + link)
+        elif re.search(r'\b(?:security|vulnerabilit\w*|CVE-\d+|prevent|attack\w*|remote code execution)\b', title, re.I):
+            # Сверяем границу версии из заголовка; даже давняя новость важна, если пакет отложили в IgnorePkg.
+            for package, version in re.findall(r'([a-z0-9][a-z0-9_.+@-]*)\s*(?:≥|>=)\s*([0-9][\w.+:~-]*)', title, re.I):
+                current = installed.get(package.lower())
+                if current is None:
+                    continue
+                try:
+                    cmp = sh('vercmp', current, version, errors=False)
+                except (OSError, ValueError):
+                    continue
+                if cmp.ok and cmp.out.strip() == '-1':
+                    what = ('закрывает дыру в сертификатах' if package.lower() == 'ca-certificates-mozilla'
+                            else 'устраняет уязвимость')
+                    notes.append(f'Обновление {package} до {version} или новее {what}.\n{link}')
+    return '\n'.join(dict.fromkeys(notes))
+
+
+def hook_failures(output):
+    """Код pacman 0 не значит, что каждый шаг настройки прошёл."""
+    steps = []
+    step = ''
+    for line in output.splitlines():
+        # Убираем управляющие коды терминала, но сохраняем имя шага.
+        line = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line).strip()
+        if line.startswith((':: Running ', ':: Processing ', ':: Starting ')):
+            step = ''
+        if match := re.match(r'\(\s*\d+\s*/\s*\d+\s*\)\s+(.+)', line):
+            step = match[1].removesuffix('...').strip()
+        if re.match(r'^(?:error:\s*)?command failed to execute correctly', line, re.I):
+            what = step or 'неизвестный шаг'
+            if what == 'Loading new kernel modules':
+                what = 'загрузка новых модулей ядра (Loading new kernel modules)'
+            if what not in steps:
+                steps.append(what)
+    if not steps:
+        return ''
+    return ('Не завершились шаги настройки: ' + '; '.join(steps) +
+            '. Перезагрузи компьютер, затем проверь, всё ли работает.')
 
 
 def ignored():

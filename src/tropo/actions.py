@@ -527,7 +527,7 @@ def keyring() -> Result:
 
 def _pacman(*args) -> Result:
     done = sh("pacman", args[0], "--noconfirm", *args[1:], timeout=1800 if args[0] == "-S" else 7200, env=QUIET)
-    return Result(done.ok, "" if done.ok else upgrade.explain(done.out))
+    return Result(done.ok, upgrade.hook_failures(done.out) if done.ok else upgrade.explain(done.out))
 
 
 def _clean(_: Args) -> Result:

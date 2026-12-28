@@ -393,7 +393,7 @@ def cmd_update(a: argparse.Namespace) -> None:
     try:
         screen.say("Проверяю обновления Arch…")
         plan, _, _ = games.prepare()
-        notice = upgrade.news(plan.since)
+        notice = "\n".join(filter(None, (upgrade.news(plan.since), upgrade.advisories(plan.since))))
         question = "Обновить Arch, а затем Тропо, если есть новая версия?"
         if not plan.count and not (own := selfupdate.update()).out:
             message = "Всё свежее, обновлять нечего."

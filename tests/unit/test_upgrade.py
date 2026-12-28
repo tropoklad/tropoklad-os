@@ -3,6 +3,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -155,6 +156,156 @@ class Upgrade(unittest.TestCase):
         self.assertNotIn('/kea/', text)        # не стоит
         self.assertIn('/mk/', text)
         self.assertIn('/big/', text)           # не поняли, о чём: показываем
+
+    def _arch_news_feed(self):
+        # Заголовки новостей Arch из прогона 28.12.2026 (#9).
+        return ('<rss><channel><item><title>Update to ca-certificates-mozilla ≥ 3.131.1-1 to prevent man-in-the-middle attacks'
+                '</title><link>https://archlinux.org/news/ca-certificates/</link>'
+                '<pubDate>Wed, 21 Oct 2026 12:00:00 +0000</pubDate></item>'
+                '<item><title>Update to php ≥ 8.5.12 and/or php-legacy ≥ 8.3.36 to prevent remote code execution</title>'
+                '<link>https://archlinux.org/news/php-update/</link><pubDate>Wed, 21 Oct 2026 12:00:00 +0000</pubDate></item>'
+                '<item><title>gcc-libs to be replaced by libgcc, libstdc++, etc. by next gcc release</title>'
+                '<link>https://archlinux.org/news/gcc-libs/</link><pubDate>Thu, 24 Dec 2026 12:00:00 +0000</pubDate></item>'
+                '</channel></rss>').encode()
+
+    def _arch_local(self, ca, compare, foreign='', php=''):
+        from tropo.base import Done
+
+        def run(*cmd, **kwargs):
+            if cmd == ('pacman', '-Q'):
+                return Done(0, f'base 3-3\n{f"ca-certificates-mozilla {ca}" if ca else ""}\n{php}')
+            if cmd == ('pacman', '-Qm'):
+                return Done(0 if foreign else 1, foreign)
+            if cmd[:1] == ('vercmp',):
+                return Done(0, str(compare))
+            if cmd == ('pacman', '-Qq'):
+                return Done(0, 'base\nca-certificates-mozilla')
+            if cmd == ('pacman', '-Slq'):
+                return Done(0, 'base\nca-certificates-mozilla\ngcc-libs\nphp')
+            raise AssertionError(cmd)
+
+        self.pac.side_effect = run
+
+    def test_advisories_actual_arch_versions(self):
+        from tropo import upgrade
+
+        for days, version, cmp, expected in ((90, '3.130-1', -1, True), (30, '3.134-1', 1, False),
+                                             (90, '3.131.1-1', 0, False), (90, '', 0, False)):
+            with self.subTest(days=days, version=version):
+                self._arch_local(version, cmp)
+                since = datetime(2026, 12, 28, tzinfo=UTC).timestamp() - days * 86400
+                with patch.object(upgrade, 'urlopen', side_effect=lambda *a, **k: io.BytesIO(self._arch_news_feed())):
+                    text = upgrade.advisories(since)
+                    self.assertEqual(upgrade.news(since), '')  # новости безопасности не ручное вмешательство
+                self.assertEqual('дыру в сертификатах' in text, expected)
+                self.assertNotIn('php-update', text)
+                self.assertNotIn('gcc-libs', text)
+                if expected:
+                    self.assertIn('https://archlinux.org/news/ca-certificates/', text)
+                    self.pac.assert_any_call('vercmp', '3.130-1', '3.131.1-1', errors=False)
+
+    def test_gcc_news_only_foreign_packages(self):
+        from tropo import upgrade
+
+        for foreign in ('', 'local-driver 1-1'):
+            self._arch_local('3.134-1', 1, foreign=foreign)
+            with patch.object(upgrade, 'urlopen', return_value=io.BytesIO(self._arch_news_feed())):
+                text = upgrade.advisories(0)
+            self.assertEqual('gcc-libs' in text, bool(foreign))
+            self.assertNotIn('сертификатах', text)
+
+    def test_nonblocking_advisories_when_rss_unavailable(self):
+        from tropo import upgrade
+
+        self._arch_local('3.130-1', -1)
+        with patch.object(upgrade, 'urlopen', side_effect=TimeoutError):
+            self.assertEqual(upgrade.advisories(0), '')
+
+    def test_daily_security_does_not_cancel_update(self):
+        from tropo import daily, engine, upgrade
+        from tropo.base import Done
+
+        self._arch_local('3.130-1', -1)
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                data = self._arch_news_feed()
+                if manual:
+                    data = data.replace(b'</channel>', b'<item><title>manual intervention required</title>'
+                                        b'<link>https://archlinux.org/news/manual/</link>'
+                                        b'<pubDate>Thu, 24 Dec 2026 12:00:00 +0000</pubDate></item></channel>')
+                config = {'agent': {'mode': 'auto', 'improve': False, 'update': True}}
+                with (patch.object(daily, 'load_config', return_value=config),
+                      patch.object(daily, 'REPORT', self.root / 'report.json'),
+                      patch.object(daily, 'diagnose', return_value=[]), patch.object(daily, 'updates', return_value=2),
+                      patch.object(engine, 'recover_self', return_value=False), patch.object(upgrade, 'review'),
+                      patch.object(daily.games, 'prepare', return_value=(self.plan, [], [])),
+                      patch.object(engine, 'apply', return_value=engine.Outcome(42, True, 'тестовый результат')) as apply,
+                      patch.object(daily.selfupdate, 'update', return_value=Done(0, '')),
+                      patch.object(daily.pantry, 'daily_check'), patch.object(daily.pantry, 'warning', return_value=''),
+                      patch.object(upgrade, 'urlopen', side_effect=lambda *a, raw=data, **k: io.BytesIO(raw))):
+                    report = daily.run(None)
+                text = '\n'.join(report['lines'])
+                self.assertIn('дыру в сертификатах', text)
+                if manual:
+                    apply.assert_not_called()
+                    self.assertIn('Arch просит ручного вмешательства', text)
+                else:
+                    apply.assert_called_once_with([('update_system', {})], 'обновление', 'ежедневное обновление',
+                                                  daily.AUTHOR, plan=self.plan)
+                    self.assertIn('Обновил пакеты: 2', text)
+                    self.assertNotIn('Arch просит ручного вмешательства', text)
+
+    def test_advice_before_question(self):
+        from tropo import cli, upgrade
+
+        self._arch_local('3.130-1', -1)
+        with (patch.object(cli, 'root'), patch.object(cli.games, 'prepare', return_value=(self.plan, [], [])),
+              patch.object(upgrade, 'urlopen', side_effect=lambda *a, **k: io.BytesIO(self._arch_news_feed())),
+              patch.object(cli, 'yes', return_value=False) as ask, patch('builtins.print')):
+            cli.cmd_update(None)
+        self.assertIn('дыру в сертификатах', ask.call_args.args[0])
+
+    def test_hook_and_false_mirror_explanation(self):
+        from tropo import upgrade
+
+        raw = (':: Running post-transaction hooks...\n(15/26) Loading new kernel modules...\n'
+               'System has not been booted with systemd as init system (PID 1). Can\'t operate.\n'
+               'Failed to connect to system scope bus via local transport: Host is down\n'
+               'error: command failed to execute correctly\n(16/26) Rebuilding certificate stores...\n')
+        text = upgrade.hook_failures(raw)
+        self.assertIn('Loading new kernel modules', text)
+        self.assertIn('Перезагрузи компьютер', text)
+        self.assertNotIn('Rebuilding certificate stores', text)
+        self.assertEqual(upgrade.hook_failures('(16/26) Rebuilding certificate stores...\n'), '')
+        for line in ('Failed to connect to audit log, ignoring: Invalid argument',
+                     'Failed to connect to system scope bus via local transport: Host is down'):
+            self.assertIn('системным журналом', upgrade.explain(line))
+            self.assertFalse(upgrade.explain(line).startswith('Зеркало Arch не отвечает'))
+        self.assertTrue(upgrade.explain('error: Failed to connect to mirror.example').startswith('Зеркало Arch'))
+
+    def test_pacman_success_with_failed_hook(self):
+        from tropo import actions, journal
+        from tropo.base import Done
+
+        raw = (':: Running post-transaction hooks...\n(15/26) Loading new kernel modules...\n'
+               "System has not been booted with systemd as init system (PID 1). Can't operate.\n"
+               'Failed to connect to system scope bus via local transport: Host is down\n'
+               'error: command failed to execute correctly\n(16/26) Rebuilding certificate stores...\n')
+        with patch.object(actions, 'sh', return_value=Done(0, raw)):
+            result = actions._pacman('-Syyu')
+            self.assertTrue(result.ok)
+            self.assertIn('Loading new kernel modules', result.out)
+            self.assertIn('Перезагрузи компьютер', result.out)
+        with patch.object(actions, 'sh', return_value=Done(0, '(16/26) Rebuilding certificate stores...\n')):
+            self.assertEqual(actions._pacman('-Syyu').out, '')
+        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertIn('Loading new kernel modules', done.text)
+        self.assertIn('Перезагрузи компьютер', done.text)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.snap.revert.assert_not_called()
+        self.snap.rollback.assert_not_called()
 
     def test_service_fell_while_files_were_replaced(self):
         """Служба упёрлась в предел запусков, пока pacman менял её файлы: поднимаем. Не поднялась, значит сломана."""
