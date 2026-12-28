@@ -1,0 +1,3 @@
+# Plasma не запоминает «Знакомство» при выходе: когда ему открываться, решает src/lib/first-login.
+[General]
+excludeApps=tropoklad.welcome.qml.desktop

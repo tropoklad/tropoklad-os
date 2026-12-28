@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import actions, codex, engine, health, journal, known, model, pantry
+from . import actions, codex, engine, health, journal, known, model, pantry, session
 from .actions import ALL, Refused, describe, stays
 from .base import TropoError, load_config, sh
 
@@ -63,6 +63,7 @@ class Report:
     solved: bool = False
     answered: bool = False
     back: list[str] = field(default_factory=list)      # не прижилось и вернулось назад
+    later: list[str] = field(default_factory=list)     # записано, но подействует после перезагрузки
 
 
 def _tell(text: str) -> None:
@@ -254,6 +255,8 @@ def run(goal: str, screen: Screen, by: str, look_only: bool = False,
         report.summary = report.summary or "Не уложился в отведённые шаги."
     if report.back and not look_only:          # нейросеть любит записать себе и то, что не вышло
         report.summary += f" Не прижилось, вернул назад: {', '.join(report.back)}."
+    if report.later:                           # и сказать, что уже работает, тоже любит
+        report.summary += f" Записал: {', '.join(report.later)}. {session.WHEN}"
     report.solved = left is None or not left()
     if weak and not look_only:
         report.summary = f"{report.summary} {WEAK}".strip()
@@ -339,7 +342,8 @@ def _step(action: str, args: dict[str, str], why: str, report: Report, screen: S
         if not screen.ask(text):
             return "The person said no. Do not do this. Suggest something else or finish."
     done = engine.apply([(action, args)], report.goal[:200], why, by)
-    screen.say(f"  {'сделал' if done.ok else 'вернул назад'} ({done.id}): {said}")
+    screen.say(f"  {'записал' if done.later else 'сделал' if done.ok else 'вернул назад'} ({done.id}): {said}"
+               + (f". {session.WHEN}" if done.later else ""))
     if action == "update_system" and done.text:
         screen.say(done.text)
     if done.ok:
@@ -347,6 +351,9 @@ def _step(action: str, args: dict[str, str], why: str, report: Report, screen: S
         report.did.append(said)
         if said in report.back:                # со второго раза получилось
             report.back.remove(said)
+        if done.later:
+            report.later.append(said)
+            return f"Saved, but it does NOT work yet: only after a reboot, tell the person so. Restart nothing.\n{done.text}"
         return f"Done.\n{done.text}"
     if said not in report.back:
         report.back.append(said)
@@ -387,6 +394,10 @@ def repair(p: known.Problem, goal: str, screen: Screen, by: str, auto: bool = Fa
             return report
         report.changes.append(done.id)
         report.did.append(title)
+        if done.later:
+            report.later.append(title)
+            report.summary += f"Записал (изменение {done.id}): {title}. {session.WHEN}"
+            return report
         verified = actions.proven(steps)
         report.solved = verified is True
         result = "Сделано, проверил" if report.solved else "Не удалось подтвердить результат"
@@ -417,20 +428,13 @@ def undo_last(goal: str, screen: Screen) -> Report:
 
 
 def request(goal: str, screen: Screen) -> Report:
-    if answer := known.help_text(goal):
-        return Report(goal, answer, answered=True)
     if known.undoing(goal):
         return undo_last(goal, screen)
-    if program := known.installation(goal):
-        if not program.steps:
-            return Report(goal, program.text, answered=True)
-        return repair(program, goal, screen, "человек")
-    found = known.scan(goal)
-    problem = known.match(goal, found)
+    problem, found = known.local(goal, full=True)
     if problem:
+        if not problem.steps:
+            return Report(goal, problem.text, answered=True)
         report = repair(problem, goal, screen, "человек")
-    elif reason := known.plain(goal, found):
-        report = Report(goal, reason, answered=True)
     else:
         try:
             report = strong(goal, screen, "Codex") or run(goal, screen, "человек", findings=tuple(found))

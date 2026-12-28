@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Тропо
+NoDisplay=true
+Icon=tropo
+Exec=/usr/lib/tropo/appstream %u
+MimeType=x-scheme-handler/appstream;

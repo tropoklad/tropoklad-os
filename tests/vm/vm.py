@@ -153,7 +153,7 @@ class VM:
 
     def _type(self, f, text: str) -> None:
         for c in text:
-            self._key(f, {"\\": "ret", "-": "minus", ".": "dot"}.get(c, c))
+            self._key(f, {"\\": "ret", "^": "esc", "-": "minus", ".": "dot"}.get(c, c))
             time.sleep(.08)
 
 

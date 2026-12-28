@@ -6,9 +6,11 @@ import importlib.util
 import json
 import os
 import re
+import selectors
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,13 +56,16 @@ class Done:
         return self.code == 0
 
 
-def sh(*cmd: str, timeout: int = 60, env: dict[str, str] | None = None, errors: bool = True) -> Done:
+def sh(*cmd: str, timeout: int = 60, env: dict[str, str] | None = None, errors: bool = True,
+       max_bytes: int | None = None) -> Done:
     """Запустить программу без оболочки. Не бросает исключений: код 127, если её нет.
 
     errors=False убирает из ответа то, что программа пишет в stderr.
     """
     full = dict(os.environ, LC_ALL="C.UTF-8", SYSTEMD_PAGER="", SYSTEMD_COLORS="0", **(env or {}))
     try:
+        if max_bytes is not None:
+            return _bounded(cmd, full, timeout, errors, max_bytes)
         p = subprocess.run(
             cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if errors else subprocess.DEVNULL,
             timeout=timeout, env=full, encoding="utf-8", errors="replace", check=False,
@@ -73,6 +78,63 @@ def sh(*cmd: str, timeout: int = 60, env: dict[str, str] | None = None, errors: 
             got = got.decode(errors="replace")
         return Done(124, f"{got}\n{cmd[0]}: не уложилась в {timeout} с")
     return Done(p.returncode, p.stdout)
+
+
+def _bounded(cmd, env, timeout, errors, limit):
+    """Ограничиваем чтение из трубы, пока команда ещё работает."""
+    end = time.monotonic() + timeout
+    data = bytearray()
+    with subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT if errors else subprocess.DEVNULL) as proc:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    left = end - time.monotonic()
+                    if left <= 0 or not selector.select(left):
+                        raise subprocess.TimeoutExpired(cmd, timeout)
+                    chunk = os.read(proc.stdout.fileno(), min(65536, limit + 1 - len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if len(data) > limit:
+                        return Done(125, "")
+            return Done(proc.wait(timeout=end - time.monotonic()), data.decode(errors="replace"))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+DIAGNOSTIC_LIMIT = 256 * 1024
+
+
+class Unclear(Exception):
+    """Проверка не дала ответа."""
+
+
+def diagnostic_read(*cmd, codes=(0,)):
+    return diagnostic_output(sh(*cmd, timeout=3, errors=False, max_bytes=DIAGNOSTIC_LIMIT), codes=codes)
+
+
+def diagnostic_output(result: Done, *, codes=(0,)):
+    if len(result.out.encode()) > DIAGNOSTIC_LIMIT:
+        raise Unclear("Ответ слишком длинный")
+    if result.ok:
+        return result.out.strip()
+    if result.code == 127:
+        raise Unclear("Не нашёл программу для проверки")
+    if result.code == 124:
+        raise Unclear("Не дождался ответа")
+    if result.code == 125:
+        raise Unclear("Ответ слишком длинный")
+    if result.code not in codes:
+        raise Unclear("Проверка не удалась")
+    return ""
+
+
+def diagnostic_session(*cmd, codes=(0,)):
+    prefix = (str(LIB / "as-person"),) if os.geteuid() == 0 else ()
+    return diagnostic_read(*prefix, *cmd, codes=codes)
 
 
 def wake_crew(wake: Path) -> None:

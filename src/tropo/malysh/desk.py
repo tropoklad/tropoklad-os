@@ -40,6 +40,7 @@ class Result:
     keep: str = ""                             # что оставить в памяти вместо say, если в say есть лишнее для нейросети
     calls: list = field(default_factory=list)
     blocked: bool = False
+    local: bool = False                        # после диагностики не вызываем нейросеть для сжатия памяти
 
 
 def sh(*command: str, timeout: float = 10, stdin: str | None = None) -> tuple[int, str]:
@@ -326,15 +327,16 @@ SINK = "@DEFAULT_AUDIO_SINK@"
 
 
 def _volume() -> tuple[int, bool] | None:
+    from ..actions import parse_volume
     code, out = sh("wpctl", "get-volume", SINK)
-    found = not code and re.fullmatch(r"Volume: (\d+(?:\.\d+)?)( \[MUTED\])?", out)
-    return (round(float(found[1]) * 100), bool(found[2])) if found else None
+    now = None if code else parse_volume(out)
+    return (round(now[0] * 100), now[1]) if now else None
 
 
 def volume(to: int | None = None, by: int | None = None, mute: bool | None = None, **_) -> Result:
     now = _volume()
     if not now:
-        return Result("Не вижу, куда играет звук.", False)
+        return Result("Не удалось узнать громкость.", False)
     if to is None and by is not None:
         to = now[0] + int(by)
     if to is not None:
@@ -566,7 +568,7 @@ def _report(text: str) -> Result:
 def check_sound() -> Result:
     sound = _volume()
     if sound is None:
-        return _report("Не вижу звуковой выход. Проверь подключение и выбери выход в настройках звука.")
+        return _report("Не удалось узнать громкость. Проверь подключение и выбери выход в настройках звука.")
     level, muted = sound
     if muted:
         return _report(f"Звук выключен, громкость {level}%. Скажи «включи звук».")
@@ -789,12 +791,29 @@ def restart_service(name: str = "", **_) -> Result:
         # Проверка строже, чем у самого действия: вход, сеть и откат не трогаем даже перезапуском.
         args = actions.check_unit_stop({"unit": str(name)})
     except actions.Refused:
-        return Result(f"Службу «{str(name)[:40]}» не трону: её нет, или на ней держится вход и откат.", False)
+        return Result(f"Службу «{str(name)[:40]}» не трону. Не удалось подтвердить, что её можно перезапустить.", False)
     word = actions.service(args["unit"])
     if not word and args["unit"] not in sh("systemctl", "--failed", "--plain", "--no-legend")[1].split():
         return Result("Перезапускаю только знакомые службы и те, что упали. Эту попроси в окне «Тропо».", False)
     title = f"службу {word} ({args['unit'].removesuffix('.service')})" if word else args["unit"].removesuffix(".service")
-    return _question(f"Перезапустить {title}? Она пропадёт на пару секунд.", "restart_unit", args, f"перезапустил {title}")
+    return _question(f"Перезапустить {title}? Сначала сделаю снимок.", "restart_unit", args, f"перезапустил {title}")
+
+
+def complaint(problem) -> Result:
+    if not problem.steps:
+        return Result(problem.text)
+    if problem.steps == (("sound_on", {}),):
+        _store("pending.json", {"action": "sound_on", "until": time.time() + PATIENCE})
+        return Result(f"{problem.text.capitalize()}. Включить звук? Если громкость на нуле, поставлю 40%.", ask=True)
+    if problem.steps != (("restart_unit", {"unit": problem.unit}),):
+        return Result(f"{problem.text}. Можно {problem.describe()}. Повтори просьбу в окне «Тропо».", False)
+    if not mine():
+        return Result(f"{problem.text}. Попроси хозяина перезапустить службу.", False)
+    if problem.unit not in ("cups.service", "bluetooth.service"):
+        return Result(f"{problem.text}. Для перезапуска повтори просьбу в окне «Тропо».", False)
+    result = restart_service(problem.unit)
+    result.say = f"{problem.text}. {result.say}"
+    return result
 
 
 def undo(**_) -> Result:
@@ -813,12 +832,21 @@ def decide(yes: bool) -> Result:
         return Result("Я уже ни о чём не спрашиваю. Скажи ещё раз, что сделать.", False)
     if not yes:
         return Result("Хорошо, ничего не трогаю.")
+    if row["action"] == "sound_on":
+        from .. import actions
+
+        if actions.ALL["sound_on"].run({}).ok and actions.proven([("sound_on", {})]):
+            return Result("Звук включён.")
+        return Result("Не удалось подтвердить, что звук включён.", False)
     code, out = sh("pkexec", HAND, timeout=4 * 3600, stdin=json.dumps([row["action"], row["args"]]))
     if code in (126, 127):                     # pkexec не пустил: человек закрыл окно с паролем
         return Result("Без разрешения не могу. Ничего не трогал.", False)
     try:
         got = json.loads(out.splitlines()[-1])
-        got["ok"]
+        if code or type(got["ok"]) is not bool:
+            raise ValueError
+        if got["ok"] and row["action"] != "undo" and type(got.get("id")) is not int:
+            raise ValueError
     except (ValueError, IndexError, KeyError, TypeError):
         return Result("Не вышло, и я не понял почему. Загляни в окно «Тропо», там история.", False)
     if not got["ok"]:
@@ -831,11 +859,11 @@ def decide(yes: bool) -> Result:
     if row["action"] == "undo":
         _store("last.json", {})
         return Result(f"{said}.")
-    if got["proven"] is False:
-        return Result("Сделал, но проверка не сошлась. Загляни в окно «Тропо».", False)
-    if row["action"] == "restart_unit":
-        return Result(f"{said}, работает.")
     _store("last.json", {"id": got["id"], "said": row["said"]})
+    if got.get("proven") is not True:
+        return Result("Проверка не сошлась. Для отмены скажи «отмени».", False)
+    if row["action"] == "restart_unit":
+        return Result(f"{said}, работает. Для отмены скажи «отмени».", keep="Служба перезапущена.")
     use = f" Открыть: скажи «открой {row['said'].removeprefix('поставил ')}»." if row["action"] == "install_package" else ""
     return Result(f"{said}, проверил.{use} Вернуть как было: скажи «отмени».")
 
@@ -968,6 +996,7 @@ def quick(text: str, alone: bool = False) -> list[tuple[str, dict]]:
             return [(name, {})]
     if alone and low.rstrip("?") in ("помощь", "справка", "что ты умеешь", "что умеешь", "помоги"):
         return [("help_local", {})]
+    low = re.sub(r"^(?:сделай|можешь сделать) ((?:звук )?(?:по)?(?:тише|громче))\?+$", r"сделай \1", low)
     # Вопрос о команде не даёт согласия на действие.
     if "?" in low:
         if re.fullmatch(r"(?:(?:что упало|какие службы упали)|где взять ключ|"

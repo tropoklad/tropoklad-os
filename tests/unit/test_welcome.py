@@ -44,6 +44,30 @@ class Welcome(unittest.TestCase):
                                  env=env, capture_output=True, timeout=8, text=True, check=False)
             self.assertIn("qml: passed", run.stderr, run.stderr)
 
+    def test_closing_ends_first_login(self):
+        """Настоящее окно закрывают сразу после открытия: window видит ноль и убирает ярлык первого входа."""
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            folder = shutil.copytree(WINDOW, home / "tropo/window")
+            for path in folder.glob("*.qml"):
+                source = path.read_text().replace('engine: "executable"', 'engine: ""')
+                if path.name == "welcome.qml":
+                    source = source.rstrip()[:-1] + "Timer { interval: 300; running: true; onTriggered: root.close() }\n}"
+                path.write_text(source)
+            script = WINDOW.parents[1] / "lib/window"
+            for name, text in (("window", script.read_text().replace("/usr/share/tropo/window", str(folder))),
+                               ("busctl", "#!/bin/bash\n[[ $* == *isShuttingDown* ]] && echo 'b false'\n")):
+                (home / name).write_text(text)
+                (home / name).chmod(0o755)
+            entry = home / "autostart/tropo-first-login.desktop"
+            entry.parent.mkdir()
+            entry.touch()
+            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1",
+                       XDG_CONFIG_HOME=tmp, XDG_CACHE_HOME=tmp, XDG_RUNTIME_DIR=tmp, PATH=f"{tmp}:{os.environ['PATH']}")
+            run = subprocess.run([home / "window", "welcome"], env=env, capture_output=True, timeout=20, text=True, check=False)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertFalse(entry.exists(), run.stderr)
+
     def test_windows(self):
         self.show("welcome.qml", '''
             root.go(1);

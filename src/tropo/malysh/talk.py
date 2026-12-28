@@ -270,9 +270,15 @@ def answer(text: str) -> desk.Result:
         return desk.Result(said)
     clean = memory.hide(text)
     calls = desk.quick(clean)
+    if not calls or calls[0][0] in desk.CHECKS:
+        from .. import known
+        problem, _ = known.local(text, guide=False)
+        if problem and (problem.steps or not calls):
+            result = desk.complaint(problem)
+            result.local = True
+            return result
     try:
-        said = "" if calls else spravka.book().answer(clean) or ""
-        if not calls and not said:
+        if not calls and not (said := spravka.book().answer(clean)):
             said, calls = _think(clean)
     except Trouble as trouble:
         calls = desk.quick(clean, alone=True)
@@ -308,7 +314,7 @@ def main() -> None:
         wish = " ".join(args).strip()
         done = answer(wish) if wish else desk.Result("Напиши вопрос.")
         print(done.say + ("\nСкажи «да» или «нет»." if done.ask else ""), flush=True)
-        return tidy()
+        return None if done.local else tidy()
     match args[1:]:
         case ["ask", wish]:
             done = answer(wish)
@@ -322,4 +328,4 @@ def main() -> None:
         case _:
             sys.exit(2)
     print(json.dumps({"text": done.say, "ask": done.ask, "ok": done.ok}, ensure_ascii=False), flush=True)
-    return tidy() if args[1] == "ask" else None
+    return tidy() if args[1] == "ask" and not done.local else None

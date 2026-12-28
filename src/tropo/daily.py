@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from . import agent, engine, games, health, journal, known, pantry, selfupdate, tweaks, upgrade
+from . import agent, engine, games, health, journal, known, pantry, selfupdate, session, tweaks, upgrade
 from .actions import ALL, Refused, proven
 from .base import STATE, TropoError, load_config, sh, write_atomic
 from .known import Problem
@@ -59,6 +59,8 @@ def _fix(p: Problem, auto: bool, screen: agent.Screen) -> str:
     did = "; ".join(f"{text} (изменение {n})" for text, n in zip(r.did, r.changes, strict=True))
     if r.changes and not all(proven(json.loads(journal.get(cid)["steps"])) is True for cid in r.changes):
         return f"не смог подтвердить результат: {did}."
+    if r.later:
+        return f"записал: {did}. {session.WHEN}"
     if r.solved:                               # рассказываем о сделанном сами, без фантазий нейросети
         return f"починил: {did}." if did else "уже работает."
     return f"пока не починил{', хотя попробовал ' + did if did else ''}. Нейросеть думает так: {r.summary}"
@@ -73,7 +75,8 @@ def _improve(auto: bool) -> str:
         return f"Могу добавить: {t.title}. {t.why} Поставить: sudo tropo tweaks {t.name}"
     done = tweaks.apply(t, AUTHOR)
     if done.ok:
-        return f"Добавил: {t.title}. {t.why} Не понравится: sudo tropo undo {done.id}"
+        when = f" {session.WHEN}" if done.later else ""
+        return f"Добавил: {t.title}. {t.why}{when} Не понравится: sudo tropo undo {done.id}"
     return f"Пробовал добавить «{t.title}», не прижилось, вернул как было."
 
 

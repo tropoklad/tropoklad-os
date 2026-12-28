@@ -539,6 +539,348 @@ class Upgrade(unittest.TestCase):
         ])
         self.assertEqual(upgrade.hook_failures(raw.replace('\r', '\n'), log), upgrade.HookReport(False))
 
+    def test_real_arch_dkms_3_5_2_and_progress(self):
+        # Exact outputs and appended logs from the four genuine Arch pacman transactions,
+        # https://github.com/drewpratt219/tropoklad-os/actions/runs/52257583791/job/161603335435
+        # The real package's DKMS hook returns zero even after the compiler fails.
+        from tropo import upgrade
+        from tropo.base import Done
+
+        trials = (
+            ('build-fails', (
+                'loading packages...\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)         New Version  Net Change\n'
+                '\n'
+                'tropo-fixture-dkms  1-1            0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Processing package changes...\n'
+                'installing tropo-fixture-dkms...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/3) Arming ConditionNeedsUpdate...\n'
+                '(2/3) Install DKMS modules\n'
+                '==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+                'Deprecated feature: CLEAN (/usr/src/tropo-fixture-1.0/dkms.conf)\n'
+                '\n'
+                'Error! Bad return status for module build on kernel: 7.3.11-arch1-2 (x86_64)\n'
+                'Consult /var/lib/dkms/tropo-fixture/1.0/build/make.log for more information.\n'
+                "==> WARNING: `dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2' exited 10\n"
+                '(3/3) Updating linux initcpios...\n'
+                "==> Building image from preset: /etc/mkinitcpio.d/linux.preset: 'default'\n"
+                "==> Using default configuration file: '/etc/mkinitcpio.conf'\n"
+                '  -> -k /boot/vmlinuz-linux -g /boot/initramfs-linux.img\n'
+                "==> Starting build: '7.3.11-arch1-2'\n"
+                '  -> Running build hook: [base]\n'
+                '  -> Running build hook: [systemd]\n'
+                '  -> Running build hook: [autodetect]\n'
+                '==> WARNING: cannot detect type of overlayfs root filesystem\n'
+                '  -> Running build hook: [microcode]\n'
+                '  -> Running build hook: [modconf]\n'
+                '  -> Running build hook: [kms]\n'
+                '  -> Running build hook: [keyboard]\n'
+                '  -> Running build hook: [sd-vconsole]\n'
+                '==> WARNING: sd-vconsole: "/etc/vconsole.conf" not found, will use default values\n'
+                '  -> Running build hook: [block]\n'
+                '  -> Running build hook: [filesystems]\n'
+                '  -> Running build hook: [fsck]\n'
+                '==> Generating module dependencies\n'
+                "==> Creating zstd-compressed initcpio image: '/boot/initramfs-linux.img'\n"
+                '  -> Early uncompressed CPIO image generation successful\n'
+                '==> Initcpio image generation successful\n'
+            ), (
+                "[2026-12-28T08:33:39+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /tmp/"
+                "tropo-fixture-dkms-1-1-any.pkg.tar'\n"
+                '[2026-12-28T08:33:39+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:33:39+0000] [ALPM] installed tropo-fixture-dkms (1-1)\n'
+                '[2026-12-28T08:33:39+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:33:39+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:33:39+0000] [ALPM] running '70-dkms-install.hook'...\n"
+                '[2026-12-28T08:33:39+0000] [ALPM-SCRIPTLET] ==> dkms install --no-depmod tropo-fixture/1'
+                '.0 -k 7.3.11-arch1-2\n'
+                '[2026-12-28T08:33:39+0000] [ALPM-SCRIPTLET] Deprecated feature: CLEAN (/usr/src/tropo-fi'
+                'xture-1.0/dkms.conf)\n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] \n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] Error! Bad return status for module build on'
+                ' kernel: 7.3.11-arch1-2 (x86_64)\n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] Consult /var/lib/dkms/tropo-fixture/1.0/buil'
+                'd/make.log for more information.\n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> WARNING: `dkms install --no-depmod tropo'
+                "-fixture/1.0 -k 7.3.11-arch1-2' exited 10\n"
+                "[2026-12-28T08:33:40+0000] [ALPM] running '90-mkinitcpio-install.hook'...\n"
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> Building image from preset: /etc/mkinitc'
+                "pio.d/linux.preset: 'default'\n"
+                "[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> Using default configuration file: '/etc/"
+                "mkinitcpio.conf'\n"
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET]   -> -k /boot/vmlinuz-linux -g /boot/initram'
+                'fs-linux.img\n'
+                "[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+                '[2026-12-28T08:33:41+0000] [ALPM-SCRIPTLET]   -> Running build hook: [systemd]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [autodetect]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET] ==> WARNING: cannot detect type of overlayfs'
+                ' root filesystem\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [microcode]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [modconf]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [kms]\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET]   -> Running build hook: [keyboard]\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET]   -> Running build hook: [sd-vconsole]\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET] ==> WARNING: sd-vconsole: "/etc/vconsole.con'
+                'f" not found, will use default values\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET]   -> Running build hook: [block]\n'
+                '[2026-12-28T08:33:45+0000] [ALPM-SCRIPTLET]   -> Running build hook: [filesystems]\n'
+                '[2026-12-28T08:33:46+0000] [ALPM-SCRIPTLET]   -> Running build hook: [fsck]\n'
+                '[2026-12-28T08:33:46+0000] [ALPM-SCRIPTLET] ==> Generating module dependencies\n'
+                '[2026-12-28T08:33:46+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image:'
+                " '/boot/initramfs-linux.img'\n"
+                '[2026-12-28T08:33:47+0000] [ALPM-SCRIPTLET]   -> Early uncompressed CPIO image generatio'
+                'n successful\n'
+                '[2026-12-28T08:33:47+0000] [ALPM-SCRIPTLET] ==> Initcpio image generation successful\n'
+            ), 'tropo-fixture/1.0: added\n', False),
+            ('headers-missing', (
+                'warning: linux-7.3.11.arch1-2 is up to date -- reinstalling\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)  Old Version     New Version     Net Change\n'
+                '\n'
+                'core/linux   7.3.11.arch1-2  7.3.11.arch1-2    0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  151.80 MiB\n'
+                'Net Upgrade Size:        0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Running pre-transaction hooks...\n'
+                '(1/1) Remove upgraded DKMS modules\n'
+                ':: Processing package changes...\n'
+                'reinstalling linux...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/4) Arming ConditionNeedsUpdate...\n'
+                '(2/4) Updating module dependencies...\n'
+                '(3/4) Install DKMS modules\n'
+                '==> ERROR: Missing 7.3.11-arch1-2 kernel headers for module tropo-fixture/1.0.\n'
+                '(4/4) Updating linux initcpios...\n'
+                "==> Building image from preset: /etc/mkinitcpio.d/linux.preset: 'default'\n"
+                "==> Using default configuration file: '/etc/mkinitcpio.conf'\n"
+                '  -> -k /boot/vmlinuz-linux -g /boot/initramfs-linux.img\n'
+                "==> Starting build: '7.3.11-arch1-2'\n"
+                '  -> Running build hook: [base]\n'
+                '  -> Running build hook: [systemd]\n'
+                '  -> Running build hook: [autodetect]\n'
+                '==> WARNING: cannot detect type of overlayfs root filesystem\n'
+                '  -> Running build hook: [microcode]\n'
+                '  -> Running build hook: [modconf]\n'
+                '  -> Running build hook: [kms]\n'
+                '  -> Running build hook: [keyboard]\n'
+                '  -> Running build hook: [sd-vconsole]\n'
+                '==> WARNING: sd-vconsole: "/etc/vconsole.conf" not found, will use default values\n'
+                '  -> Running build hook: [block]\n'
+                '  -> Running build hook: [filesystems]\n'
+                '  -> Running build hook: [fsck]\n'
+                '==> Generating module dependencies\n'
+                "==> Creating zstd-compressed initcpio image: '/boot/initramfs-linux.img'\n"
+                '  -> Early uncompressed CPIO image generation successful\n'
+                '==> Initcpio image generation successful\n'
+            ), (
+                "[2026-12-28T08:33:50+0000] [PACMAN] Running 'pacman -S --noconfirm --noprogressbar linux"
+                "'\n"
+                "[2026-12-28T08:33:50+0000] [ALPM] running '70-dkms-upgrade.hook'...\n"
+                '[2026-12-28T08:33:50+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:33:52+0000] [ALPM] reinstalled linux (7.3.11.arch1-2)\n'
+                '[2026-12-28T08:33:52+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:33:53+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:33:53+0000] [ALPM] running '60-depmod.hook'...\n"
+                "[2026-12-28T08:33:54+0000] [ALPM] running '70-dkms-install.hook'...\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> ERROR: Missing 7.3.11-arch1-2 kernel hea'
+                'ders for module tropo-fixture/1.0.\n'
+                "[2026-12-28T08:33:54+0000] [ALPM] running '90-mkinitcpio-install.hook'...\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> Building image from preset: /etc/mkinitc'
+                "pio.d/linux.preset: 'default'\n"
+                "[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> Using default configuration file: '/etc/"
+                "mkinitcpio.conf'\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET]   -> -k /boot/vmlinuz-linux -g /boot/initram'
+                'fs-linux.img\n'
+                "[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+                '[2026-12-28T08:33:55+0000] [ALPM-SCRIPTLET]   -> Running build hook: [systemd]\n'
+                '[2026-12-28T08:33:56+0000] [ALPM-SCRIPTLET]   -> Running build hook: [autodetect]\n'
+                '[2026-12-28T08:33:56+0000] [ALPM-SCRIPTLET] ==> WARNING: cannot detect type of overlayfs'
+                ' root filesystem\n'
+                '[2026-12-28T08:33:56+0000] [ALPM-SCRIPTLET]   -> Running build hook: [microcode]\n'
+                '[2026-12-28T08:33:57+0000] [ALPM-SCRIPTLET]   -> Running build hook: [modconf]\n'
+                '[2026-12-28T08:33:57+0000] [ALPM-SCRIPTLET]   -> Running build hook: [kms]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [keyboard]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [sd-vconsole]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET] ==> WARNING: sd-vconsole: "/etc/vconsole.con'
+                'f" not found, will use default values\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [block]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [filesystems]\n'
+                '[2026-12-28T08:33:59+0000] [ALPM-SCRIPTLET]   -> Running build hook: [fsck]\n'
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET] ==> Generating module dependencies\n'
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image:'
+                " '/boot/initramfs-linux.img'\n"
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET]   -> Early uncompressed CPIO image generatio'
+                'n successful\n'
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET] ==> Initcpio image generation successful\n'
+            ), 'tropo-fixture/1.0: added\n', False),
+            ('build-good', (
+                'loading packages...\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)         New Version  Net Change\n'
+                '\n'
+                'tropo-fixture-dkms  2-1            0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Processing package changes...\n'
+                'installing tropo-fixture-dkms...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/3) Arming ConditionNeedsUpdate...\n'
+                '(2/3) Install DKMS modules\n'
+                '==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+                'Deprecated feature: CLEAN (/usr/src/tropo-fixture-1.0/dkms.conf)\n'
+                '==> depmod 7.3.11-arch1-2\n'
+                '(3/3) Updating linux initcpios...\n'
+                "==> Building image from preset: /etc/mkinitcpio.d/linux.preset: 'default'\n"
+                "==> Using default configuration file: '/etc/mkinitcpio.conf'\n"
+                '  -> -k /boot/vmlinuz-linux -g /boot/initramfs-linux.img\n'
+                "==> Starting build: '7.3.11-arch1-2'\n"
+                '  -> Running build hook: [base]\n'
+                '  -> Running build hook: [systemd]\n'
+                '  -> Running build hook: [autodetect]\n'
+                '==> WARNING: cannot detect type of overlayfs root filesystem\n'
+                '  -> Running build hook: [microcode]\n'
+                '  -> Running build hook: [modconf]\n'
+                '  -> Running build hook: [kms]\n'
+                '  -> Running build hook: [keyboard]\n'
+                '  -> Running build hook: [sd-vconsole]\n'
+                '==> WARNING: sd-vconsole: "/etc/vconsole.conf" not found, will use default values\n'
+                '  -> Running build hook: [block]\n'
+                '  -> Running build hook: [filesystems]\n'
+                '  -> Running build hook: [fsck]\n'
+                '==> Generating module dependencies\n'
+                "==> Creating zstd-compressed initcpio image: '/boot/initramfs-linux.img'\n"
+                '  -> Early uncompressed CPIO image generation successful\n'
+                '==> Initcpio image generation successful\n'
+            ), (
+                "[2026-12-28T08:34:13+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /tmp/"
+                "tropo-fixture-dkms-2-1-any.pkg.tar'\n"
+                '[2026-12-28T08:34:13+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:34:13+0000] [ALPM] installed tropo-fixture-dkms (2-1)\n'
+                '[2026-12-28T08:34:13+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:34:13+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:34:13+0000] [ALPM] running '70-dkms-install.hook'...\n"
+                '[2026-12-28T08:34:13+0000] [ALPM-SCRIPTLET] ==> dkms install --no-depmod tropo-fixture/1'
+                '.0 -k 7.3.11-arch1-2\n'
+                '[2026-12-28T08:34:13+0000] [ALPM-SCRIPTLET] Deprecated feature: CLEAN (/usr/src/tropo-fi'
+                'xture-1.0/dkms.conf)\n'
+                '[2026-12-28T08:34:16+0000] [ALPM-SCRIPTLET] ==> depmod 7.3.11-arch1-2\n'
+                "[2026-12-28T08:34:17+0000] [ALPM] running '90-mkinitcpio-install.hook'...\n"
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET] ==> Building image from preset: /etc/mkinitc'
+                "pio.d/linux.preset: 'default'\n"
+                "[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET] ==> Using default configuration file: '/etc/"
+                "mkinitcpio.conf'\n"
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET]   -> -k /boot/vmlinuz-linux -g /boot/initram'
+                'fs-linux.img\n'
+                "[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET]   -> Running build hook: [systemd]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [autodetect]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET] ==> WARNING: cannot detect type of overlayfs'
+                ' root filesystem\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [microcode]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [modconf]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [kms]\n'
+                '[2026-12-28T08:34:20+0000] [ALPM-SCRIPTLET]   -> Running build hook: [keyboard]\n'
+                '[2026-12-28T08:34:20+0000] [ALPM-SCRIPTLET]   -> Running build hook: [sd-vconsole]\n'
+                '[2026-12-28T08:34:20+0000] [ALPM-SCRIPTLET] ==> WARNING: sd-vconsole: "/etc/vconsole.con'
+                'f" not found, will use default values\n'
+                '[2026-12-28T08:34:21+0000] [ALPM-SCRIPTLET]   -> Running build hook: [block]\n'
+                '[2026-12-28T08:34:22+0000] [ALPM-SCRIPTLET]   -> Running build hook: [filesystems]\n'
+                '[2026-12-28T08:34:22+0000] [ALPM-SCRIPTLET]   -> Running build hook: [fsck]\n'
+                '[2026-12-28T08:34:23+0000] [ALPM-SCRIPTLET] ==> Generating module dependencies\n'
+                '[2026-12-28T08:34:23+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image:'
+                " '/boot/initramfs-linux.img'\n"
+                '[2026-12-28T08:34:23+0000] [ALPM-SCRIPTLET]   -> Early uncompressed CPIO image generatio'
+                'n successful\n'
+                '[2026-12-28T08:34:24+0000] [ALPM-SCRIPTLET] ==> Initcpio image generation successful\n'
+            ), 'tropo-fixture/1.0, 7.3.11-arch1-2, x86_64: installed\n', True),
+            ('progress', (
+                'loading packages...\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)             New Version  Net Change\n'
+                '\n'
+                'tropo-fixture-progress  1-1            0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Processing package changes...\n'
+                'installing tropo-fixture-progress...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/3) Arming ConditionNeedsUpdate...\n'
+                '(2/3) Progress probe\n'
+                '\n'
+                '50%\n'
+                '100%\n'
+                '(3/3) Ordinary probe fails\n'
+                'error: command failed to execute correctly\n'
+            ), (
+                "[2026-12-28T08:34:24+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /tmp/"
+                "tropo-fixture-progress-1-1-any.pkg.tar'\n"
+                '[2026-12-28T08:34:24+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:34:24+0000] [ALPM] installed tropo-fixture-progress (1-1)\n'
+                '[2026-12-28T08:34:24+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:34:24+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:34:24+0000] [ALPM] running '91-tropo-progress.hook'...\n"
+                '[2026-12-28T08:34:24+0000] [ALPM-SCRIPTLET] \r'
+                '50%\r'
+                '100%\n'
+                "[2026-12-28T08:34:24+0000] [ALPM] running '92-tropo-fail.hook'...\n"
+            ), 'tropo-fixture/1.0, 7.3.11-arch1-2, x86_64: installed\n', True),
+        )
+        for name, output, log, status, safe in trials:
+            with self.subTest(name=name), patch.object(upgrade.os, 'uname', return_value=Mock(machine='x86_64')):
+                self.pac.return_value = Done(0, status)
+                result = upgrade.hook_failures(output, log, verify_dkms=True)
+                self.assertFalse(result.fatal)
+                self.assertEqual(result.reboot_safe, safe)
+                if not safe:
+                    self.assertIn('tropo-fixture/1.0', result.warning)
+                    self.assertIn('7.3.11-arch1-2', result.warning)
+                    self.assertIn('Не перезагружай компьютер', result.warning)
+                    self.assertIn('tropo undo', result.warning)
+                elif name == 'progress':
+                    self.assertIn('Ordinary probe fails', result.warning)
+                    self.assertNotIn('Не удалось сверить', result.warning)
+                else:
+                    self.assertEqual(result, upgrade.HookReport(False))
+
     def test_fake_header_and_error_in_child_are_data(self):
         from tropo import upgrade
 

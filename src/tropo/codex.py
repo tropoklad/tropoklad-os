@@ -22,7 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import keys, pantry
+from . import keys, pantry, session
 from .base import ETC, LIB, STATE, TropoError, sh
 
 KEY = keys.HOME / "codex.env"                  # ключ, права 600. Читает его systemd, а не Codex.
@@ -59,7 +59,7 @@ BOX = (
     "OOMScoreAdjust=300",
 )
 
-RULES = """You are the repair and setup master of this Arch Linux computer (KDE Plasma 6). You run as root.
+RULES = f"""You are the repair and setup master of this Arch Linux computer (KDE Plasma 6). You run as root.
 The person writes in Russian, maybe with typos and slang. "Codex" or "кодекс" in the request is you, the one who is
 asked to do it. %s
 Rules:
@@ -69,7 +69,12 @@ Rules:
 - If the wish is a matter of taste, choose one good option and do it completely. Nobody can answer questions.
 - Install packages only from the official Arch repositories with: pacman -S --noconfirm --needed NAME. Never update the whole
   system and never use the AUR or scripts from the web.
-- Never reboot. Never touch disks, partitions, btrfs subvolumes, snapshots, passwords or sudo rules.
+- Never reboot. Never restart, stop or isolate a unit that holds the person's session, or a target that pulls one in:
+  {", ".join(session.NAMES)}.
+  That closes all their programs and unsaved work is lost.
+  For systemd-logind settings run: systemctl reload systemd-logind. With the others leave the new setting saved, do not start your
+  answer with "Не вышло:", and tell the person that it works only after a reboot, when their work is saved.
+- Never touch disks, partitions, btrfs subvolumes, snapshots, passwords or sudo rules.
 - Home folders are hidden from you on purpose, and so are the drives in /mnt, /media and /run/media: they are not broken.
   If the request is about such a drive, change nothing by guesswork: tell the person that these drives are closed to you.
   For anything in the person's own desktop session (theme, icons, wallpaper) run the command through: %s COMMAND ARGS...

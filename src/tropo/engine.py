@@ -16,7 +16,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from . import actions, codex, games, health, journal, look, snap, upgrade
+from . import actions, codex, games, health, journal, look, session, snap, upgrade
 from .actions import ALL, SESSION_AUDIO, Args, Refused, describe, steam_plan
 from .base import STATE, TropoError, sh
 
@@ -40,6 +40,7 @@ class Outcome:
     id: int
     ok: bool
     text: str
+    later: bool = False         # записано, но подействует после перезагрузки: «работает» говорить нельзя
 
 
 @contextmanager
@@ -127,6 +128,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
     units: dict[str, bool] = {}                # затронутые службы: работала ли каждая до изменения
     out: list[str] = []
     bad: list[str] = []
+    later = False
     reboot_safe = True
     try:
         if big:
@@ -137,8 +139,8 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
         for name, raw in steps:
             args = ALL[name].check(raw)
             # При откате не трогаем одноимённую системную службу вместо пользовательской.
-            session = name == "enable_unit" and args.get("unit") in SESSION_AUDIO
-            if not session and (u := args.get("unit")) and u not in units:
+            audio = name == "enable_unit" and args.get("unit") in SESSION_AUDIO
+            if not audio and (u := args.get("unit")) and u not in units:
                 units[u] = _active(u)
                 journal.finish(cid, "started", units=units)     # убьют на полпути: undo будет знать, что поднимать
             if name == "update_system":
@@ -151,9 +153,9 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
                         break
                 upgrade.progress.get()("Устанавливаю пакеты Arch…")
             r = ALL[name].run(args)
-            if name == "update_system":
-                reboot_safe = r.reboot_safe
             out.append(r.out)
+            later |= r.later
+            reboot_safe &= r.reboot_safe
             if not r.ok:
                 bad.append(f"не вышло {describe(name, args)}")
                 break
@@ -194,12 +196,12 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
         upgrade.mark("unfinished").unlink(missing_ok=True)
         return Outcome(cid, False, f"{note}. {back}\n" + "\n".join(out))
     text = "\n".join(filter(None, out))
-    journal.finish(cid, "done", post, text if updating else "", units)
+    journal.finish(cid, "done", post, text if updating else session.LATER if later else "", units)
     if big:
         # Только после записи «готово»: оборвись всё между ними, загрузилось бы новое ядро, а файлы вернулись бы старые.
         snap.forget_way()
     upgrade.mark("unfinished").unlink(missing_ok=True)
-    return Outcome(cid, True, text)
+    return Outcome(cid, True, text, later)
 
 
 def _reload() -> None:
@@ -227,8 +229,10 @@ def _revive(before: health.Health, after: health.Health) -> health.Health:
     """
     if not (fallen := sorted(after.failed - before.failed)):
         return after
-    sh("systemctl", "reset-failed", *fallen)
-    sh("systemctl", "start", *fallen, timeout=120)
+    if not (safe := [u for u in fallen if not session.closes(u, start=True)]):
+        return after
+    sh("systemctl", "reset-failed", *safe)
+    sh("systemctl", "start", *safe, timeout=120)
     time.sleep(SETTLE)
     return health.probe()
 
@@ -241,15 +245,16 @@ def _revert(pre: int, post: int, units: dict[str, bool]) -> str:
     # Что появилось с изменением, гасим до возврата файлов: потом systemd забудет, как это делать.
     if False in units.values():
         snap.require_pair(pre, post)
+    verbs = {u: session.verb(u) for u in units}
     for u, was in units.items():
-        if not was:
+        if not was and verbs[u] == "restart":
             sh("systemctl", "stop", u, timeout=120)
     snap.revert(pre, post)
     _reload()
     for u, was in units.items():
         sh("systemctl", "reset-failed", u)
-        if was:
-            sh("systemctl", "restart", u, timeout=120)
+        if was and verbs[u]:
+            sh("systemctl", verbs[u], u, timeout=120)
     return "Вернул файлы как были."
 
 
@@ -280,10 +285,16 @@ def undo(cid: int | None) -> str:
         raise
     snap.forget_way()
     lost = _look_back(row["id"])
-    journal.finish(row["id"], "undone", note=row["note"])
+    steps, note = json.loads(row["steps"]), row["note"] if row["note"] != session.LATER else ""
+    # После изменения уже перезагружались: служба сеанса работает по нему, и прежние настройки прочтёт только при загрузке.
+    if row["at"] < session.booted() and any(
+            n != "restart_unit" and a.get("unit") and not session.verb(a["unit"]) for n, a in steps):
+        note = f"отмена {session.LATER}"
+        lost += f". Файлы вернул, отмена {session.LATER}: сейчас нельзя, закроется твой сеанс"
+    journal.finish(row["id"], "undone", note=note)
     journal.tweak_undone(row["id"])
     mark.unlink(missing_ok=True)
-    return "; ".join(describe(n, a) for n, a in json.loads(row["steps"])) + lost
+    return "; ".join(describe(n, a) for n, a in steps) + lost
 
 
 def _look_back(cid: int) -> str:

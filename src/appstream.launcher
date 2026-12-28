@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+"""Открыть черновик просьбы из ссылки KRunner или браузера."""
+
+import gzip
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+import zlib
+
+sys.path.insert(0, '/usr/lib/tropo/app')
+from tropo import programs
+
+
+def package_for(url):
+    match = re.fullmatch(r'appstream://([A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*)', url)
+    if not match or len(match[1]) > 255:
+        return None
+    ident = match[1].lower()
+    packages = set()
+    for path in programs.CATALOG.glob('*.xml.gz'):
+        found = set()
+        try:
+            with gzip.open(path) as stream:
+                for _, node in ET.iterparse(stream):
+                    if node.tag != 'component':
+                        continue
+                    if (node.get('type') in ('desktop-application', 'desktop')
+                            and (node.findtext('id') or '').lower() == ident):
+                        package = (node.findtext('pkgname') or '').strip()
+                        if programs.PACKAGE.fullmatch(package):
+                            found.add(package)
+                    node.clear()
+        except (OSError, EOFError, ET.ParseError, zlib.error, LookupError, ValueError):
+            continue
+        packages.update(found)
+    if len(packages) != 1:
+        return None
+    package = packages.pop()
+    repos = programs.sh('pacman', '-Sl', errors=False)
+    if repos.ok:
+        for line in repos.out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in {'core', 'extra', 'multilib'} and parts[1] == package:
+                return package
+    return None
+
+
+if __name__ == '__main__':
+    package = package_for(sys.argv[1]) if len(sys.argv) == 2 else None
+    window = '/usr/lib/tropo/window'
+    os.execl(window, window, 'main', '--appstream', package or '')

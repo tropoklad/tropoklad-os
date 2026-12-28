@@ -213,6 +213,7 @@ mkdir -p $MNT/etc/mkinitcpio.conf.d
 echo 'HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block filesystems fsck grub-btrfs-overlayfs)' \
     > $MNT/etc/mkinitcpio.conf.d/tropo.conf
 printf 'KEYMAP=ruwin_alt_sh-UTF-8\nFONT=LatGrkCyr-12x22\n' > $MNT/etc/vconsole.conf
+echo LANG=ru_RU.UTF-8 > $MNT/etc/locale.conf
 pacstrap -K -C /run/tropo-fetch/pacman.conf $MNT "${pkgs[@]}"
 
 # ---------- настройка ----------
@@ -220,7 +221,6 @@ step "Настраиваю"
 sys() { arch-chroot $MNT "$@"; }
 genfstab -U $MNT | sed -E 's/,?subvolid=[0-9]+//' >> $MNT/etc/fstab
 sed -i -E 's/^#(ru_RU|en_US)\.UTF-8/\1.UTF-8/' $MNT/etc/locale.gen
-echo LANG=ru_RU.UTF-8 > $MNT/etc/locale.conf
 sys locale-gen
 sys ln -sf "/usr/share/zoneinfo/${A[tz]}" /etc/localtime
 sys hwclock --systohc || true

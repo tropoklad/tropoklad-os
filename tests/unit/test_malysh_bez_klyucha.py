@@ -158,7 +158,7 @@ class Reminders(Local):
 class Checks(Local):
     def test_sound(self):
         for out, hint in (("Volume: 0.34 [MUTED]", "включи звук"), ("Volume: 0.01", "40%"),
-                          ("Volume: 0.55", "55%"), ("", "Не вижу")):
+                          ("Volume: 0.55", "55%"), ("", "Не удалось узнать громкость")):
             self.sh.return_value = (0, out)
             self.assertIn(hint, talk.answer("нет звука").say)
         self.assertTrue(all(c.args[:2] == ("wpctl", "get-volume") for c in self.sh.call_args_list))
@@ -174,7 +174,7 @@ class Checks(Local):
         self.sh.return_value = (1, "")
         with patch.object(desk.shutil, "disk_usage", side_effect=OSError):
             result = talk.answer("компьютер тормозит")
-        for word in ("место", "Память", "звуковой", "сети", "Ничего не менял"):
+        for word in ("место", "Память", "громкость", "сети", "Ничего не менял"):
             self.assertIn(word, result.say)
         self.assertNotIn("Память", result.keep)
 

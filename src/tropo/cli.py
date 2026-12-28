@@ -21,10 +21,10 @@ from .base import Refused, TropoError, lazy
 
 # Лёгкие команды зовут окно и малыш по несколько раз в минуту, поэтому модуль читаем при первом обращении к нему.
 (actions, agent, club, codex, crew, daily, engine, fetch, finds, games, gate, guess, hands, health, keys, known,
- model, movein, pantry, pc, pet, post, projects, report, selfupdate, snap, tweaks, upgrade, voice) = map(lazy, (
+ model, movein, pantry, pc, pet, post, projects, report, selfupdate, session, snap, tweaks, upgrade, voice) = map(lazy, (
     "actions", "agent", "club", "codex", "crew", "daily", "engine", "fetch", "finds", "games", "gate", "guess",
     "hands", "health", "keys", "known", "model", "movein", "pantry", "pc", "pet", "post", "projects", "report",
-    "selfupdate", "snap", "tweaks", "upgrade", "voice"))
+    "selfupdate", "session", "snap", "tweaks", "upgrade", "voice"))
 
 BOLD, DIM, GREEN, YELLOW, END = ("\033[1m", "\033[2m", "\033[92m", "\033[33m", "\033[0m") if sys.stdout.isatty() else ("",) * 5
 
@@ -35,7 +35,7 @@ def root() -> None:
         os.execvp("sudo", ["sudo", "/usr/bin/tropo", *sys.argv[1:]])
 
 
-def wish(a: argparse.Namespace, command: str, words: list[str]) -> str:
+def wish(a: argparse.Namespace, command: str, words: list[str]) -> str | None:
     """Просьба человека. Права получаем уже без её текста: sudo, pkexec и polkit пишут команду целиком в журнал,
     а журнал читает нейросеть. Поэтому текст едет личным файлом или входом."""
     if a.request_file:
@@ -50,20 +50,28 @@ def wish(a: argparse.Namespace, command: str, words: list[str]) -> str:
         text = ""
     if not text.strip():
         raise TropoError("Напиши просьбу.")
-    if os.geteuid() != 0:
-        fd, path = tempfile.mkstemp(prefix="tropo-", dir=os.environ.get("XDG_RUNTIME_DIR"))
-        try:
-            # Ctrl+C и закрытый терминал получит и sudo. Мы переживём его, чтобы стереть просьбу.
-            for s in (signal.SIGINT, signal.SIGHUP):
-                signal.signal(s, lambda *_: None)
-            with os.fdopen(fd, "w") as f:
-                json.dump(text, f)
-            flags = [f"--{x}" for x in ("lines", "night") if getattr(a, x, False)]
-            code = subprocess.call(["sudo", "/usr/bin/tropo", command, *flags, "--request-file", path])
-        finally:
-            Path(path).unlink(missing_ok=True)
-        sys.exit(code if code >= 0 else 128 - code)
-    return text
+    if os.geteuid() == 0:
+        return text
+    if command == "do" and not a.lines and not a.request_file:
+        problem, _ = known.local(text)
+        if problem and not problem.steps:
+            print(problem.text)
+            return None
+    fd, path = tempfile.mkstemp(prefix="tropo-", dir=os.environ.get("XDG_RUNTIME_DIR"))
+    handlers = {}
+    try:
+        # Ctrl+C и закрытый терминал получит и sudo. Мы переживём его, чтобы стереть просьбу.
+        for s in (signal.SIGINT, signal.SIGHUP):
+            handlers[s] = signal.signal(s, lambda *_: None)
+        with os.fdopen(fd, "w") as f:
+            json.dump(text, f)
+        flags = [f"--{x}" for x in ("lines", "night") if getattr(a, x, False)]
+        code = subprocess.call(["sudo", "/usr/bin/tropo", command, *flags, "--request-file", path])
+    finally:
+        Path(path).unlink(missing_ok=True)
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    sys.exit(code if code >= 0 else 128 - code)
 
 
 def _phrase(raw: str) -> str:
@@ -111,9 +119,10 @@ def day(at: float) -> str:
 def history(row):
     steps = json.loads(row["steps"])
     units = actions.service_names(steps)
+    note = "" if row["note"] == session.LATER and not session.waits(row) else row["note"]      # с тех пор перезагрузились
     return dict(said="; ".join(actions.describe(n, a, tech=False) for n, a in steps),
                 tech=" · ".join(filter(None, [", ".join(units), actions.stays(steps)])),
-                why=actions.without_names(row["why"], units), note=actions.without_names(row["note"], units))
+                why=actions.without_names(row["why"], units), note=actions.without_names(note, units))
 
 
 def state() -> dict:
@@ -271,6 +280,8 @@ def _progress(screen: agent.Screen, lines: bool):
 
 def cmd_do(a: argparse.Namespace) -> None:
     goal = wish(a, "do", a.goal)
+    if goal is None:
+        return
     screen = lines_screen(True) if a.lines else agent.Screen(ask=yes)
     token = upgrade.progress.set(_progress(screen, a.lines))
     try:
@@ -292,12 +303,20 @@ def cmd_fix(a: argparse.Namespace) -> None:
 
 
 def cmd_ask(a: argparse.Namespace) -> None:
-    r = agent.run(" ".join(a.goal), agent.Screen(), "человек", look_only=True)
-    print(f"\n{BOLD}{r.summary}{END}")
+    goal = " ".join(a.goal)
+    problem, _ = known.local(goal)
+    if problem:
+        answer = problem.text
+        if problem.steps:
+            answer += f". Можно {problem.describe()}."
+    else:
+        answer = agent.run(goal, agent.Screen(), "человек", look_only=True).summary
+    print(f"\n{BOLD}{answer}{END}")
 
 
-def cmd_chat(_: argparse.Namespace) -> None:
+def cmd_chat(a: argparse.Namespace) -> None:
     root()
+    screen = agent.Screen(ask=yes)
     print(f"{BOLD}Тропо слушает.{END} Пиши задачу словами. Перед каждым изменением спрошу. Выход: Ctrl+D")
     while True:
         signal.signal(signal.SIGINT, signal.default_int_handler)       # на время работы Codex он выключен
@@ -308,9 +327,7 @@ def cmd_chat(_: argparse.Namespace) -> None:
             return
         if goal:
             try:
-                screen = agent.Screen(ask=yes)
-                r = agent.strong(goal, screen, "Codex") or agent.run(goal, screen, "человек")
-                print(f"\n{BOLD}{r.summary}{END}")
+                print(f"\n{BOLD}{agent.request(goal, screen).summary}{END}")
             except TropoError as e:
                 print(e)
 
@@ -488,6 +505,8 @@ def cmd_yes(a: argparse.Namespace) -> None:
     verified = actions.proven(steps)
     said = {True: "Сделал, проверил.", False: "По журналу сделано, а на деле нет.", None: "Сделал."}[
         verified]
+    if done.later:
+        said = f"Записал. {session.WHEN}"
     if actions.steam_plan(steps):
         said = actions.steam_result(verified) + "."
     if any(n == "update_system" for n, _ in steps):
@@ -540,7 +559,8 @@ def cmd_tweaks(a: argparse.Namespace) -> None:
         root()
         t = tweaks.find(a.name)
         done = tweaks.apply(t, "человек")
-        print(f"Поставил: {t.title}. Отменить: sudo tropo undo {done.id}" if done.ok else f"Не вышло: {done.text}")
+        when = f" {session.WHEN}" if done.later else ""
+        print(f"Поставил: {t.title}.{when} Отменить: sudo tropo undo {done.id}" if done.ok else f"Не вышло: {done.text}")
         return
     known = journal.tweak_status()
     for t in tweaks.load():

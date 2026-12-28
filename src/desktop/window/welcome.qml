@@ -158,10 +158,15 @@ QQC.ApplicationWindow {
     title: "Знакомство"
     color: deep
     visible: false
-    width: Math.min(u * 46, Screen.width * 0.9)
-    height: Math.min(u * 36, Screen.height * 0.8)
-    minimumWidth: u * 26
-    minimumHeight: u * 18
+    // Пока Plasma меняет экраны, берём обычный размер окна без ограничения по экрану.
+    property real availableWidth: Screen.width
+    property real availableHeight: Screen.height
+    readonly property int fitWidth: availableWidth > 0 ? Math.max(1, availableWidth * 0.9) : u * 46
+    readonly property int fitHeight: availableHeight > 0 ? Math.max(1, availableHeight * 0.8) : u * 36
+    width: Math.min(u * 46, fitWidth)
+    height: Math.min(u * 36, fitHeight)
+    minimumWidth: Math.min(u * 26, fitWidth)
+    minimumHeight: Math.min(u * 18, fitHeight)
     onActiveFocusItemChanged: Qt.callLater(reveal)
     Component.onCompleted: {
         Application.domain = "welcome.tropoklad";       // по нему рабочий стол находит ярлык: tropoklad.welcome.qml.desktop

@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -50,11 +49,11 @@ class Mail(unittest.TestCase):
         queue.close()
 
     def test_crashes(self):
-        from tropo import engine, journal
+        from tropo import actions, engine, journal
         post = self.post
         action = Mock()
         action.check.side_effect = dict
-        action.run.return_value = SimpleNamespace(ok=True, out="ок")
+        action.run.return_value = actions.Result(True, "ок")
         self.enterContext(patch.dict(engine.ALL, test=action))
         self.enterContext(patch.multiple(engine, SETTLE=0, sh=Mock(), look=Mock(), health=Mock()))
         engine.health.worse.return_value = []

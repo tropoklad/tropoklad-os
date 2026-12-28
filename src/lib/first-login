@@ -1,12 +1,31 @@
 #!/bin/bash
-# Первый вход в рабочий стол: ярлыки и окно знакомства. Второй раз не запускается.
-rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/tropo-first-login.desktop"
-xdg-user-dirs-update
-desk=$(xdg-user-dir DESKTOP)
-mkdir -p "$desk"
-# С правом на запуск Plasma открывает ярлык без вопроса, доверять ли ему.
-install -m755 -t "$desk" /usr/share/applications/tropo{,-catalog}.desktop
-# Стол раскладывает по дате: первым «Тропо», новые файлы человека встают в конец.
-touch -d '2 minutes ago' "$desk/tropo.desktop"
-touch -d '1 minute ago' "$desk/tropo-catalog.desktop"
-exec /usr/lib/tropo/window welcome
+# Ярлык автозапуска остаётся, пока человек не закроет окно (тогда его уберёт window) или до третьей неудачи.
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+entry=$config/autostart/tropo-first-login.desktop
+tries=$config/tropo-welcome.tries
+[[ -f $entry ]] || exit 0
+count=0
+if [[ -f $tries ]]; then
+    read -r count < "$tries"
+    [[ $count =~ ^[1-3]$ ]] || count=0
+fi
+if ((count == 0)); then
+    xdg-user-dirs-update
+    desk=$(xdg-user-dir DESKTOP)
+    mkdir -p "$desk"
+    # С правом на запуск Plasma открывает ярлык без вопроса, доверять ли ему.
+    install -m755 -t "$desk" /usr/share/applications/tropo{,-catalog}.desktop
+    # Стол раскладывает по дате: первым «Тропо», новые файлы человека встают в конец.
+    touch -d '2 minutes ago' "$desk/tropo.desktop"
+    touch -d '1 minute ago' "$desk/tropo-catalog.desktop"
+fi
+
+# Запоминаем попытку и на случай, если вместе с окном погибнет весь сеанс.
+if ((count < 3)); then
+    echo "$((++count))" > "$tries" || exit 1
+    # Ноль не значит, что окно закрыл человек: так бывает и при выходе из сеанса, и когда оно уже открыто.
+    /usr/lib/tropo/window welcome
+    code=$?
+    ((code != 0 && count == 3)) || exit "$code"
+fi
+rm -f "$entry" "$tries"

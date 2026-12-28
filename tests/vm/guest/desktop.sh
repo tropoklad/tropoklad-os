@@ -7,7 +7,7 @@ say "type tropa-1\\"
 if wait_for 90 'pgrep -u kolya plasmashell'; then say "ок    вход в Plasma"; else bad=1; say "FAIL  вход в Plasma"; fi
 shot desktop 40
 sh_ok "открылось знакомство" 'pgrep -u kolya -f window/welcome.qml'
-sh_ok "первый вход больше не повторится" '! test -e /home/kolya/.config/autostart/tropo-first-login.desktop'
+sh_ok "ярлык первого входа ждёт, пока «Знакомство» не закроют" 'test -e /home/kolya/.config/autostart/tropo-first-login.desktop'
 sh_ok "обои наши" 'grep -rq Tropoklad /home/kolya/.config/plasma-org.kde.plasma.desktop-appletsrc'
 sh_ok "цвета наши" 'grep -qs "^ColorScheme=Tropoklad" /home/kolya/.config/{kdedefaults/,}kdeglobals'   # тема хранит своё в kdedefaults
 desk=$(runuser -u kolya -- env HOME=/home/kolya LANG=ru_RU.UTF-8 xdg-user-dir DESKTOP)
@@ -15,6 +15,11 @@ sh_ok "ярлыки на рабочем столе: $desk" "test -e '$desk/tropo
 way=$(cd /run/user/1000 && find . -maxdepth 1 -name "wayland-?" -printf "%f\n" | head -1)
 as_kolya() { runuser -u kolya -- env HOME=/home/kolya LANG=ru_RU.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=$way \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 "$@"; }
+as_kolya timeout 30 /usr/lib/tropo/window welcome
+sh_ok "второе «Знакомство» не открывается" '[[ $(pgrep -c -u kolya -f window/welcome.qml) == 1 ]]'
+say "type ^"; sleep 5
+sh_ok "закрытое «Знакомство» больше не придёт" \
+    '! pgrep -u kolya -f window/welcome.qml && ! test -e /home/kolya/.config/autostart/tropo-first-login.desktop'
 pkill -u kolya -f window/welcome.qml
 # «Знакомство» из автозапуска это служба. Закрылась служба, и всё, что она открыла, systemd убивает.
 as_kolya systemd-run --user --quiet --wait /usr/lib/tropo/window open main --first; sleep 5

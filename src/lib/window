@@ -19,7 +19,7 @@ else
     [[ -d $dir ]] || mkdir -p "$dir"
 fi
 # Окно этого вида уже открыто: поднять его. KWin ищем по номеру процесса, заголовки бывают одинаковые.
-raise() { # raise ВИД ЗАГОЛОВОК
+raise() { # raise ВИД ЗАГОЛОВОК; код 1: такого окна нет, код 2: процесс живой, но KWin его окна не показал
     local pid id kwin=(busctl --user --json=short call org.kde.KWin)
     pid=$(cat "$dir/$1.pid" 2>/dev/null)
     [[ $pid =~ ^[0-9]+$ ]] && grep -qz 'tropo/window' "/proc/$pid/cmdline" 2>/dev/null || return 1
@@ -30,7 +30,7 @@ raise() { # raise ВИД ЗАГОЛОВОК
         done < <("${kwin[@]}" /WindowsRunner org.kde.krunner1 Match s "$2" 2>/dev/null | grep -oE '\{[0-9a-f-]{36}\}' | sort -u)
         sleep 0.2
     done
-    return 1
+    return 2
 }
 case ${1:-} in
 screen)
@@ -151,13 +151,29 @@ answer) [[ -p $dir/in ]] && printf '%s\n' "$2" 1<>"$dir/in" ;;
         form=$(tropo finds --form "$2") || exec konsole --hold -e tropo keys add --find "$2"
         set -- main --find "$form"
     fi
-    # С просьбой голосом или с формой ключа окно нужно новое: старое их не прочтёт.
-    if [[ $# -le 1 && ! -e $dir/said ]]; then
-        case ${1:-main} in main) title=Тропо ;; welcome) title=Знакомство ;; *) title= ;; esac
-        if [[ $title ]]; then
-            raise "${1:-main}" "$title" && exit
-            echo $$ > "$dir/${1:-main}.pid"
+    if [[ $1 == welcome ]]; then
+        # Автозапуск, меню и сама Plasma могут позвать «Знакомство» разом, а окно нужно одно.
+        exec 9>"$dir/welcome.lock" || exit 1
+        flock 9
+        raise welcome Знакомство
+        (($? == 1)) || exit 0                   # процесс живой: окно уже есть или вот-вот нарисуется
+        qml6 -a widget /usr/share/tropo/window/welcome.qml -- "$dir" 9>&- &
+        echo $! > "$dir/welcome.pid"
+        exec 9>&-
+        wait $!
+        code=$?
+        # При выходе из сеанса KWin закрывает окна так же, как человек. Разницу знает только ksmserver.
+        if ((code == 0)) && [[ $(busctl --user call org.kde.ksmserver /KSMServer org.kde.KSMServerInterface \
+            isShuttingDown 2>/dev/null) == "b false" ]]; then
+            config=${XDG_CONFIG_HOME:-$HOME/.config}
+            rm -f "$config/autostart/tropo-first-login.desktop" "$config/tropo-welcome.tries"
         fi
+        exit "$code"
+    fi
+    # С просьбой голосом или с формой ключа окно нужно новое: старое их не прочтёт.
+    if [[ $# -le 1 && ${1:-main} == main && ! -e $dir/said ]]; then
+        raise main Тропо && exit
+        echo $$ > "$dir/main.pid"
     fi
     exec qml6 -a widget "/usr/share/tropo/window/${1:-main}.qml" -- "${@:2}" "$dir"
     ;;

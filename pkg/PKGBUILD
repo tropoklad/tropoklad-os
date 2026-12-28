@@ -12,7 +12,7 @@ depends=(python archlinux-appstream-data snapper snap-pac btrfs-progs grub-btrfs
 optdepends=("libnotify: сообщения агента на рабочем столе"
             "kirigami: окно «Тропо»"
             "plasma5support: окно «Тропо»")
-backup=(etc/tropo/agent.toml etc/tropo/channels.txt etc/tropo/club.url etc/plasmalogin.conf etc/xdg/krunnerrc etc/firefox/policies/policies.json)
+backup=(etc/tropo/agent.toml etc/tropo/channels.txt etc/tropo/club.url etc/plasmalogin.conf etc/xdg/krunnerrc etc/xdg/mimeapps.list etc/firefox/policies/policies.json)
 
 package() {
     # Общему списку ключей pacman их не отдаём: иначе наш ключ подписывал бы и пакеты Arch.
@@ -27,6 +27,7 @@ package() {
     install -Dm644 -t "$pkgdir/usr/lib/tropo/app/tropo/malysh" "$s"/tropo/malysh/*.json
     install -Dm755 "$s/malysh.launcher" "$pkgdir/usr/lib/tropo/malysh"
     install -Dm755 "$s/hand.launcher" "$pkgdir/usr/lib/tropo/hand"
+    install -Dm755 "$s/appstream.launcher" "$pkgdir/usr/lib/tropo/appstream"
     sed -i "s/^__version__ = .*/__version__ = \"$pkgver\"/" "$pkgdir/usr/lib/tropo/app/tropo/__init__.py"      # номер один, здесь
     python -m compileall -q -s "$pkgdir" -p / "$pkgdir/usr/lib/tropo/app"
     install -Dm755 -t "$pkgdir/usr/lib/tropo" "$s"/lib/*
@@ -53,7 +54,7 @@ package() {
     install -Dm644 -t "$pkgdir/usr/share/libalpm/hooks" "$s"/hooks/*.hook
     install -Dm644 -t "$pkgdir/usr/share/tropo/projects" "$s"/share/projects/*.toml
     install -Dm644 "$s/desktop/profile.sh" "$pkgdir/etc/profile.d/tropo.sh"
-    install -Dm644 -t "$pkgdir/usr/share/applications" "$s"/desktop/tropo{,-catalog,-codex,klad.qml,klad.welcome.qml}.desktop
+    install -Dm644 -t "$pkgdir/usr/share/applications" "$s"/desktop/tropo{,-appstream,-catalog,-codex,klad.qml,klad.welcome.qml}.desktop
     install -Dm644 -t "$pkgdir/usr/share/tropo/window" "$s"/desktop/window/*.{qml,svg}
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" "$s"/desktop/icons/*.svg
     install -Dm644 -t "$pkgdir/etc/xdg/autostart" "$s/desktop/tropo-notify.desktop"
@@ -66,7 +67,7 @@ package() {
     install -Dm644 -t "$pkgdir/usr/share/tropo" "$look"/{bashrc,grub.png}
     install -Dm644 -t "$pkgdir/usr/share/color-schemes" "$look/Tropoklad.colors"
     install -Dm644 -t "$pkgdir/usr/share/konsole" "$look"/Tropoklad.{colorscheme,profile}
-    install -Dm644 -t "$pkgdir/etc/xdg" "$look"/{konsolerc,krunnerrc,kscreenlockerrc,kwinrc,plasmarc}
+    install -Dm644 -t "$pkgdir/etc/xdg" "$look"/{konsolerc,krunnerrc,kscreenlockerrc,ksmserverrc,kwinrc,mimeapps.list,plasmarc}
     cat "$look/Tropoklad.colors" "$look/kdeglobals" | install -Dm644 /dev/stdin "$pkgdir/etc/xdg/kdeglobals"
     install -Dm644 -t "$pkgdir/etc" "$look/plasmalogin.conf"
     local share=$pkgdir/usr/share w p

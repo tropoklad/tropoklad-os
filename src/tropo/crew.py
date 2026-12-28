@@ -7,11 +7,10 @@ import re
 import secrets
 import time
 import traceback
-from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import agent, engine, health, journal, known, model, pantry, post
+from . import agent, engine, health, journal, known, model, pantry, post, session
 from .actions import Refused, describe, proven, service, service_names, stays, steam_plan, steam_result, without_names
 from .base import LIB, TropoError, load_config, sh, wake_crew
 
@@ -137,7 +136,8 @@ def _allowed(role, steps):
 def _worker(letter, found, selected):
     _before_step()
     share(letter.task)                         # человек видит, кто взялся
-    by = _author(letter.id, letter.recipient, _plan(letter.task)["mark"])
+    plan = _plan(letter.task)
+    by = _author(letter.id, letter.recipient, plan["mark"])
     if any(row["status"] in ("offered", "accepted", "declined") for row in journal.by_author(by)):
         return
     mode = load_config()["agent"]["mode"]
@@ -149,7 +149,7 @@ def _worker(letter, found, selected):
         if not selected.steps:
             post._write(post.STATE / "post" / f"answer-{letter.id}.json", post._clean(selected.text))
             return
-        if letter.recipient == "installer":
+        if letter.recipient == "installer" or selected.confirm:
             mode = "ask"
         if post.night.get() and any(name not in REVERSIBLE for name, _ in selected.steps):
             mode = "ask"
@@ -210,8 +210,10 @@ def _result(task, plan, after):
                 elif row["pre"] is not None and row["post"] is not None:
                     failed = [f"службу {known}" if (known := service(a["unit"])) else a["unit"]
                               for _, a in steps if a.get("unit") in after.failed]
-                    true = proven(steps)       # журналу не верим: бывало «сделано», а программы нет
+                    later = session.waits(row)
+                    true = None if later else proven(steps)       # журналу не верим: бывало «сделано», а программы нет
                     outcome = ("не вышло запустить " + ", ".join(failed) if failed else
+                               f"записано, {session.LATER}" if later else
                                "по журналу сделано, а на деле нет" if true is False else
                                "сделано, проверил" if true else "выполнено")
                     if steam_plan(steps):
@@ -232,18 +234,16 @@ def _result(task, plan, after):
         if not facts and post._regular(post.STATE / "post" / f"answer-{number}.json"):
             facts.append("ответ в закрытой почте, изменений в журнале нет")
         lines.append(post.ROLES[role] + ": " + (", ".join(facts) or "не вышло подтвердить, изменений в журнале нет"))
-    baseline = dict(plan["before"])
-    baseline["failed"] = frozenset(baseline["failed"])
-    before = health.Health(**baseline)
-    bad = health.worse(before, after)
-    lines.append("Стало хуже: " + ", ".join(bad) if bad else "Проверка системы не выявила ухудшений")
-    if bad:
-        issues.append(lines[-1])
+    if after:
+        bad = health.worse(health.restore(plan["before"]), after)
+        lines.append("Стало хуже: " + ", ".join(bad) if bad else "Проверка системы не выявила ухудшений")
+        if bad:
+            issues.append(lines[-1])
     return post._clean(f"Задача {task}. " + ". ".join(lines) + "."), issues
 
 
 def _publish(task, plan):
-    after = health.probe()
+    after = health.probe() if plan["before"] else None
     with post._queue():
         was = plan.get("issues", []), plan.get("false", []), plan.get("vulkan_unknown")
         result, plan["issues"] = _result(task, plan, after)
@@ -333,11 +333,17 @@ def _foreman(letter):
     share(letter.task)                         # прошлое «нужен ключ» больше не висит под работающим поручением
     path = post.STATE / "post" / f"plan-{letter.task}.json"
     plan = _plan(letter.task)
-    found = known.scan(letter.text)
+    found = []
     program = known.installation(letter.text) if plan is None or plan.get("program") else None
     if plan and plan.get("program") and not program:
         program = known.Problem("Каталог программ недоступен. Повтори просьбу позже.")
-    selected = program or known.match(letter.text, found)
+    selected = program
+    if plan and plan.get("answer"):
+        selected = known.Problem(plan["answer"])
+    elif selected is None and (plan is None or plan.get("local")):
+        selected, found = known.local(letter.text, crew=True)
+    elif not selected:
+        found = known.scan(letter.text)
     note = known.note(found, selected)
     notice = path.with_name(f"notice-{letter.task}.json")
     if plan is None:
@@ -348,14 +354,14 @@ def _foreman(letter):
         except (TropoError, OSError) as error:
             post._write(notice, " ".join(filter(None, (known.absent(letter.text), known.NEED_KEY))) + note)
             raise post.Deferred from error
-        before = asdict(health.probe())
-        before["failed"] = sorted(before["failed"])
+        read_only = selected and not selected.steps
+        before = None if read_only else health.baseline(health.probe())
         plan = {"tasks": tasks, "before": before, "local": bool(selected), "mark": secrets.token_hex(4)}
         if program:
             plan["program"] = True
+        if read_only:
+            plan["answer"] = selected.text
         post._write(path, plan)
-    if not plan.get("local"):
-        selected = None
     plan["note"] = note
     plan["diagnosis"] = selected.text if selected and selected.steps else ""
 
@@ -585,6 +591,9 @@ def _details(task, folder, letter, account):
             tech = " · ".join(filter(None, [", ".join(units), stays(steps)]))
             if status == "offered":
                 title += "".join("\n" + a["content"] for n, a in steps if n == "write_config")
+            if status == "done" and session.waits(row):
+                title += f" ({session.LATER})"
+                lines.append(session.WHEN)
             if status in ("done", "offered"):
                 if plan.get("diagnosis"):
                     lines[0] = without_names(lines[0], units)
