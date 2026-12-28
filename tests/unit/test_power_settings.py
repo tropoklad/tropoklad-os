@@ -102,7 +102,7 @@ class PowerLook(unittest.TestCase):
 
     def kconfig(self, owner, cmd, *args):
         self.assertEqual(owner, self.owner)
-        if cmd == "qtpaths6":
+        if cmd == "/usr/lib/qt6/bin/qtpaths6":
             return Done(0, str(self.home) + "\n")
         path = args[args.index("--file") + 1]
         self.assertIn(path, ("powerdevilrc", str(self.home / "powerdevilrc")))
@@ -183,6 +183,142 @@ class PowerLook(unittest.TestCase):
         note = self.look.restore(1)
         self.assertIn("другому сеансу", note)
         self.assertEqual(self.writes, [])
+
+
+class PowerActions(unittest.TestCase):
+    def setUp(self):
+        from tropo import actions, look
+
+        self.actions = actions
+        self.look = look
+        self.owner = session.PowerOwner("alice", 1000, 123, "4")
+        self.get_owner = self.enterContext(patch.object(session, "power_owner", return_value=self.owner))
+
+    def test_plasma_routes_to_person_not_logind(self):
+        args = self.actions.check_power({"event": "lid", "behavior": "ignore"})
+        self.assertNotIn("unit", args)
+        with (self.look.power_transaction(9), patch.object(self.look, "power_apply", return_value=(True, "проверил")) as p,
+              patch.object(self.actions, "_power_logind") as fallback):
+            result = self.actions._power(args)
+        self.assertTrue(result.ok)
+        self.assertFalse(result.saved_only)
+        p.assert_called_once_with(9, self.owner, "lid", "ignore")
+        fallback.assert_not_called()
+
+    def test_no_owner_logind_and_switch_refused(self):
+        self.get_owner.return_value = None
+        a = self.actions.check_power({"event": "power", "behavior": "ignore"})
+        self.assertEqual(a["unit"], session.LOGIND)
+        with patch.object(self.actions, "_power_logind", return_value=self.actions.Result(True, "записал")) as fallback:
+            self.assertTrue(self.actions._power(a).ok)
+            self.get_owner.return_value = self.owner
+            self.assertFalse(self.actions._power(a).ok)
+        fallback.assert_called_once_with(a)
+
+    def test_foreign_or_missing_response_no_fallback_to_logind(self):
+        self.get_owner.side_effect = Refused("не смог проверить")
+        with patch.object(self.actions, "_power_logind") as fallback, self.assertRaises(Refused):
+            self.actions.check_power({"event": "lid", "behavior": "sleep"})
+        fallback.assert_not_called()
+
+    def test_old_logind_write_cannot_silently_change_ineffective_file(self):
+        a = {"path": "/etc/systemd/logind.conf.d/tropo.conf", "content": "[Login]\nHandleLidSwitch=ignore\n"}
+        with patch.object(self.actions, "write_atomic") as write, self.assertRaisesRegex(Refused, "PowerDevil"):
+            self.actions._write(a)
+        write.assert_not_called()
+        self.assertFalse(self.actions._file(a))
+        self.get_owner.side_effect = Refused("не знаю держателя")
+        with patch.object(self.actions, "write_atomic") as write, self.assertRaises(Refused):
+            self.actions._write(a)
+        write.assert_not_called()
+
+    def test_logind_reads_effective_values_not_just_written_file(self):
+        self.get_owner.return_value = None
+        a = self.actions.check_power({"event": "lid", "behavior": "ignore"})
+        reads = {"Docked": "false", "HandleLidSwitch": "ignore", "HandleLidSwitchExternalPower": "ignore"}
+        with (patch.object(session, "logind_power_value", side_effect=lambda key: reads[key]),
+              patch.object(self.actions, "Path") as path, patch.object(self.actions, "check_write", side_effect=lambda x: x),
+              patch.object(self.actions, "_write", return_value=self.actions.Result(True, "")) as write):
+            path.return_value.exists.return_value = False
+            self.assertTrue(self.actions._power(a).ok)
+            self.assertIn("HandleLidSwitchExternalPower=ignore", write.call_args.args[0]["content"])
+            reads["HandleLidSwitch"] = "suspend"
+            self.assertFalse(self.actions._power(a).ok)
+
+    def test_logind_button_saved_only(self):
+        self.get_owner.return_value = None
+        a = self.actions.check_power({"event": "power", "behavior": "sleep"})
+        with (patch.object(session, "logind_power_value", return_value="suspend"),
+              patch.object(self.actions, "Path") as path, patch.object(self.actions, "check_write", side_effect=lambda x: x),
+              patch.object(self.actions, "_write", return_value=self.actions.Result(True, ""))):
+            path.return_value.exists.return_value = False
+            got = self.actions._power(a)
+        self.assertTrue(got.ok)
+        self.assertTrue(got.saved_only)
+        self.assertFalse(self.actions._power_proof(a))
+
+    def test_lid_proof_uses_real_handler_button_cannot_be_proven(self):
+        with patch.object(self.look, "power_proven", return_value=True) as proved:
+            self.assertTrue(self.actions._power_proof({"event": "lid", "behavior": "sleep"}))
+            self.assertFalse(self.actions._power_proof({"event": "power", "behavior": "sleep"}))
+        proved.assert_called_once_with(self.owner, "lid", "sleep")
+
+
+class PowerEngine(unittest.TestCase):
+    def setUp(self):
+        from tropo import actions, engine, health, journal, look
+
+        self.actions, self.engine, self.journal, self.look = actions, engine, journal, look
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(journal, STATE=self.root, DB=self.root / "journal.db"))
+        self.enterContext(patch.multiple(engine, STATE=self.root, SETTLE=0))
+        self.enterContext(patch.object(look, "SAVED", self.root / "looks"))
+        self.snap = self.enterContext(patch.object(engine, "snap"))
+        self.snap.booted.return_value = False
+        self.snap.pre.return_value = 10
+        self.snap.post.return_value = 11
+        self.enterContext(patch.object(engine, "recover_self"))
+        self.enterContext(patch.object(health, "probe", return_value=health.Health(free_gb=3)))
+        self.enterContext(patch.object(actions, "download"))
+        self.owner = session.PowerOwner("alice", 1000, 123, "4")
+        self.enterContext(patch.object(session, "power_owner", return_value=self.owner))
+
+    def test_engine_passes_transaction_id_saved_only_and_text(self):
+        captured = []
+        def apply_power(cid, owner, event, behavior):
+            captured.append(cid)
+            self.assertEqual(self.journal.get(cid)["status"], "started")
+            self.assertEqual(cid, self.look.power_cid())
+            return False, "Записал, проверь сам."
+        with patch.object(self.look, "power_apply", side_effect=apply_power):
+            outcome = self.engine.apply([("power_behavior", {"event": "power", "behavior": "ignore"})],
+                                        "кнопка", "", "человек")
+        self.assertEqual(captured, [outcome.id])
+        self.assertTrue(outcome.ok)
+        self.assertTrue(outcome.saved_only)
+        self.assertFalse(outcome.later)
+        self.assertEqual(self.journal.get(outcome.id)["status"], "done")
+        with self.assertRaises(Refused):
+            self.look.power_cid()
+        with patch.object(self.look, "restore", return_value=" Ручной выбор оставил."):
+            self.assertIn("Ручной выбор", self.engine._look_back(outcome.id))
+        with patch.object(self.look, "restore", side_effect=Refused("не могу")):
+            self.assertIn("вернуть не вышло", self.engine._look_back(outcome.id))
+
+    def test_agent_step_saved_only_never_says_done(self):
+        from tropo import agent
+
+        messages = []
+        report = agent.Report("кнопка")
+        outcome = self.engine.Outcome(9, True, "Записал настройку кнопки питания, проверь сам.", saved_only=True)
+        with patch.object(self.engine, "apply", return_value=outcome):
+            result = agent._step("power_behavior", {"event": "power", "behavior": "ignore"}, "", report,
+                                 agent.Screen(say=messages.append, ask=lambda _: True), "человек")
+        self.assertIn("Saved only", result)
+        self.assertIn("проверь сам", result)
+        self.assertNotIn("сделал", " ".join(messages))
+        self.assertEqual(report.changes, [9])
+        self.assertEqual(report.did, [])
 
 
 if __name__ == "__main__":

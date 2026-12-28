@@ -342,6 +342,12 @@ def _step(action: str, args: dict[str, str], why: str, report: Report, screen: S
         if not screen.ask(text):
             return "The person said no. Do not do this. Suggest something else or finish."
     done = engine.apply([(action, args)], report.goal[:200], why, by)
+    if done.ok and done.saved_only:
+        report.changes.append(done.id)
+        if said in report.back:
+            report.back.remove(said)
+        screen.say(f"  записал ({done.id}): {said}. {done.text}")
+        return f"Saved only; the actual effect is NOT confirmed. Tell the person to check it.\n{done.text}"
     screen.say(f"  {'записал' if done.later else 'сделал' if done.ok else 'вернул назад'} ({done.id}): {said}"
                + (f". {session.WHEN}" if done.later else ""))
     if action == "update_system" and done.text:

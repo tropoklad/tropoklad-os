@@ -203,6 +203,24 @@ def power_lid(owner: PowerOwner) -> tuple[int, bool]:
     return int(got[1]), triggers == "b true"
 
 
+LOGIND_POWER_KEYS = {"lid": ("HandleLidSwitch", "HandleLidSwitchExternalPower", "HandleLidSwitchDocked"),
+                     "power": ("HandlePowerKey",)}
+
+
+def logind_power_value(key: str) -> str:
+    """Читаем действующее значение из login1, не файл, который мог не примениться."""
+    if key not in (*LOGIND_POWER_KEYS["lid"], *LOGIND_POWER_KEYS["power"], "Docked"):
+        raise Refused("Неизвестная настройка питания logind.")
+    raw = _power_query("busctl", "--system", "--no-pager", "get-property", "org.freedesktop.login1",
+                       "/org/freedesktop/login1", "org.freedesktop.login1.Manager", key)
+    if key == "Docked" and raw in ("b true", "b false"):
+        return raw[2:]
+    match = re.fullmatch(r's "([a-z-]*)"', raw)
+    if key != "Docked" and match:
+        return match[1]
+    raise Refused("Не удалось прочитать действующую настройку питания logind.")
+
+
 class _Units(dict[str, dict[str, list[str]]]):
     """Что systemd знает о службах. Молчит: остаются одни имена."""
 

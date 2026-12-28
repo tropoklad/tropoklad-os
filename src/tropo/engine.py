@@ -41,6 +41,7 @@ class Outcome:
     ok: bool
     text: str
     later: bool = False         # записано, но подействует после перезагрузки: «работает» говорить нельзя
+    saved_only: bool = False    # запись проверена, действие ещё нет
 
 
 @contextmanager
@@ -129,6 +130,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
     out: list[str] = []
     bad: list[str] = []
     later = False
+    saved_only = False
     try:
         if big:
             snap.way_back(pre)
@@ -151,9 +153,14 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
                         out.append(keys.out)
                         break
                 upgrade.progress.get()("Устанавливаю пакеты Arch…")
-            r = ALL[name].run(args)
+            if name == "power_behavior":
+                with look.power_transaction(cid):
+                    r = ALL[name].run(args)
+            else:
+                r = ALL[name].run(args)
             out.append(r.out)
             later |= r.later
+            saved_only |= r.saved_only
             if not r.ok:
                 bad.append(f"не вышло {describe(name, args)}")
                 break
@@ -199,7 +206,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
         # Только после записи «готово»: оборвись всё между ними, загрузилось бы новое ядро, а файлы вернулись бы старые.
         snap.forget_way()
     upgrade.mark("unfinished").unlink(missing_ok=True)
-    return Outcome(cid, True, text, later)
+    return Outcome(cid, True, text, later, saved_only)
 
 
 def _reload() -> None:
@@ -298,10 +305,10 @@ def undo(cid: int | None) -> str:
 def _look_back(cid: int) -> str:
     """Файлы системы уже вернулись. Из-за темы и обоев отмену не бросаем: иначе она повторялась бы при каждой загрузке."""
     try:
-        look.restore(cid)
-    except (TropoError, OSError, KeyError, subprocess.SubprocessError):
+        note = look.restore(cid)
+    except (TropoError, OSError, Refused, KeyError, subprocess.SubprocessError):
         return ". Тему и обои вернуть не вышло, поправь их сам в настройках"
-    return ""
+    return note if isinstance(note, str) else ""
 
 
 def _pair(row: journal.Row) -> tuple[int, int]:

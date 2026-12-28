@@ -12,6 +12,8 @@ import pwd
 import re
 import secrets
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from . import session
@@ -63,8 +65,28 @@ POWER_GROUP = "SuspendAndShutdown"
 POWER_FILE = "powerdevilrc"
 
 
+_POWER_CID: ContextVar[int | None] = ContextVar("power_change_id", default=None)
+
+
+@contextmanager
+def power_transaction(cid: int):
+    """Единственный cid из engine.apply, под его обычным замком."""
+    token = _POWER_CID.set(cid)
+    try:
+        yield
+    finally:
+        _POWER_CID.reset(token)
+
+
+def power_cid() -> int:
+    cid = _POWER_CID.get()
+    if cid is None:
+        raise Refused("Нет номера изменения для отмены PowerDevil. Ничего не менял.")
+    return cid
+
+
 def _power_path(owner: session.PowerOwner) -> Path:
-    result = session.as_power_person(owner, "qtpaths6", "--writable-path", "GenericConfigLocation")
+    result = session.as_power_person(owner, "/usr/lib/qt6/bin/qtpaths6", "--writable-path", "GenericConfigLocation")
     raw = result.out.strip()
     if not result.ok or not raw.startswith("/") or not raw.isprintable():
         raise Refused("Не удалось определить папку настроек PowerDevil этого пользователя.")
@@ -116,7 +138,7 @@ def _power_save(cid: int, records: list[dict]) -> None:
     path = _power_snapshot(cid)
     write_atomic(path, json.dumps(records, ensure_ascii=False), mode=0o600)
     # Отмена должна пережить остановку процесса и потерю питания до первой записи пользователю.
-    for target in (path, SAVED):
+    for target in (path, SAVED, SAVED.parent):
         fd = os.open(target, os.O_RDONLY)
         try:
             os.fsync(fd)
@@ -128,7 +150,10 @@ def _power_load(cid: int) -> list[dict]:
     path = _power_snapshot(cid)
     if not path.exists():
         return []
-    records = json.loads(path.read_text())
+    try:
+        records = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise Refused("Не удалось прочитать снимок настроек PowerDevil.") from error
     if not isinstance(records, list):
         raise Refused("Не удалось прочитать снимок настроек PowerDevil.")
     for record in records:
@@ -185,7 +210,11 @@ def _power_reload_back(owner: session.PowerOwner, event: str) -> None:
 def power_restore(cid: int) -> str:
     """Отмена в том же пользователе; новый PID после перезагрузки допустим, новый пользователь нет."""
     notes = []
-    for record in reversed(_power_load(cid)):
+    try:
+        records = _power_load(cid)
+    except Refused as error:
+        return f" Дополнительно: {error}"
+    for record in reversed(records):
         try:
             owner = session.power_owner(record["event"])
             if owner is None:
@@ -258,3 +287,16 @@ def power_apply(cid: int, owner: session.PowerOwner, event: str, behavior: str) 
     if event == "power":
         return False, "Записал настройку кнопки питания, проверь сам. " + text
     return True, "PowerDevil применил настройку крышки. " + text
+
+
+def power_proven(owner: session.PowerOwner, event: str, behavior: str) -> bool:
+    if event not in POWER_KEYS or behavior not in POWER_VALUES or session.power_owner(event) != owner:
+        return False
+    key, value, path = POWER_KEYS[event], POWER_VALUES[behavior], _power_path(owner)
+    if not all(power_read(owner, path, profile, key) == value and power_read(owner, POWER_FILE, profile, key) == value
+               for profile in POWER_PROFILES):
+        return False
+    if event == "power":
+        return False   # кнопка: можем проверить запись, не действие
+    action, triggers = session.power_lid(owner)
+    return action == int(value) and (behavior == "ignore" or triggers)

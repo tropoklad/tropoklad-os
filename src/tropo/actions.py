@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import codex, fetch, games, pacnew, programs, selfupdate, session, snap, upgrade
+from . import codex, fetch, games, look, pacnew, programs, selfupdate, session, snap, upgrade
 from .base import DIAGNOSTIC_LIMIT, LIB, Done, Refused, TropoError, Unclear, diagnostic_output, sh, write_atomic
 from .health import failed_units, has_route
 
@@ -33,6 +33,7 @@ class Result:
     ok: bool
     out: str
     later: bool = False                        # записано, но подействует только после перезагрузки
+    saved_only: bool = False                   # запись проверена, действие ещё нет
 
 
 @dataclass(frozen=True)
@@ -722,7 +723,103 @@ def _reload(a: Args) -> Result | None:
     return _restart(a) if a.get("unit") else None
 
 
+def _logind_power_entries(a: Args) -> list[tuple[str, str]]:
+    if not re.fullmatch(r"/etc/systemd/logind\.conf(?:\.d/[^/]+\.conf)?", a.get("path", "")):
+        return []
+    keys = "|".join((*session.LOGIND_POWER_KEYS["lid"], *session.LOGIND_POWER_KEYS["power"]))
+    return re.findall(rf"^[ \t]*({keys})[ \t]*=[ \t]*([a-z-]+)[ \t]*$", a.get("content", ""), re.M)
+
+
+def _logind_power_guard(a: Args) -> list[tuple[str, str]]:
+    entries = _logind_power_entries(a)
+    for event, keys in session.LOGIND_POWER_KEYS.items():
+        if any(key in keys for key, _ in entries) and session.power_owner(event) is not None:
+            raise Refused("Этим событием управляет PowerDevil, настройка logind не подействует. Используй power_behavior.")
+    return entries
+
+
+def _power_owner_id(owner: session.PowerOwner | None) -> str:
+    return "logind" if owner is None else f"{owner.uid}:{owner.pid}:{owner.session}"
+
+
+def check_power(a: Args) -> Args:
+    event, behavior = a.get("event"), a.get("behavior")
+    if event not in session.POWER_EVENTS or behavior not in ("ignore", "sleep"):
+        raise Refused("event: lid или power; behavior: ignore или sleep")
+    owner = session.power_owner(event)
+    identity = _power_owner_id(owner)
+    if a.get("owner", identity) != identity:
+        raise Refused("Держатель события сменился. Ничего не менял, повтори просьбу.")
+    out = {"event": event, "behavior": behavior, "owner": identity}
+    if owner is None:
+        out["unit"] = session.LOGIND
+    return out
+
+
+def _power_logind(a: Args) -> Result:
+    event, behavior = a["event"], a["behavior"]
+    value = "suspend" if behavior == "sleep" else "ignore"
+    if event == "lid":
+        # От батареи и от сети; режим док-станции отдельный. Не стираем его настройку.
+        keys = session.LOGIND_POWER_KEYS["lid"][:2]
+        if session.logind_power_value("Docked") == "true" and session.logind_power_value("HandleLidSwitchDocked") != value:
+            return Result(False, "Сейчас ноутбук в док-станции, её отдельное правило не менял.")
+    else:
+        keys = session.LOGIND_POWER_KEYS["power"]
+    # Перед записью убедиться, что login1 сам отвечает, не только его unit.
+    for key in keys:
+        session.logind_power_value(key)
+    path = f"/etc/systemd/logind.conf.d/99-tropo-{event}.conf"
+    config = check_write({"path": path,
+                          "content": "[Login]\n" + "".join(f"{key}={value}\n" for key in keys),
+                          "unit": session.LOGIND})
+    if config["path"] != path:
+        return Result(False, "Файл настройки logind оказался ссылкой. Не меняю его.")
+    if Path(path).exists():
+        old = Path(path).read_text(errors="replace")
+        allowed = _keys("Login", "|".join(keys))
+        if _strange(old, allowed):
+            return Result(False, "В нашем файле logind уже есть другие настройки. Не стираю их.")
+    result = _write(config)
+    if not result.ok:
+        return result
+    if (session.power_owner(event) is not None or any(session.logind_power_value(key) != value for key in keys)
+            or result.later):
+        return Result(False, "Действующее значение logind не подтвердилось.")
+    if event == "power":
+        return Result(True, "Записал настройку кнопки питания, проверь сам.", saved_only=True)
+    return Result(True, "logind применил настройку крышки от сети и от батареи; правило док-станции не менял.")
+
+
+def _power(a: Args) -> Result:
+    owner = session.power_owner(a["event"])
+    if _power_owner_id(owner) != a["owner"]:
+        return Result(False, "Держатель события сменился. Ничего не менял.")
+    if owner is None:
+        return _power_logind(a)
+    verified, text = look.power_apply(look.power_cid(), owner, a["event"], a["behavior"])
+    return Result(True, text, saved_only=not verified)
+
+
+def _power_proof(a: Args) -> bool:
+    try:
+        a = check_power(a)
+        owner = session.power_owner(a["event"])
+        if _power_owner_id(owner) != a["owner"] or a["event"] == "power":
+            return False
+        if owner is not None:
+            return look.power_proven(owner, a["event"], a["behavior"])
+        value = "suspend" if a["behavior"] == "sleep" else "ignore"
+        keys = session.LOGIND_POWER_KEYS["lid"][:2]
+        if session.logind_power_value("Docked") == "true":
+            keys = (*keys, "HandleLidSwitchDocked")
+        return all(session.logind_power_value(key) == value for key in keys)
+    except (OSError, Refused, ValueError):
+        return False
+
+
 def _write(a: Args) -> Result:
+    _logind_power_guard(a)
     p = Path(a["path"])
     old = p.read_text(errors="replace") if p.is_file() else ""
     write_atomic(p, a["content"])
@@ -797,6 +894,12 @@ def _has(a: Args) -> bool:
 
 
 def _file(a: Args) -> bool:
+    try:
+        entries = _logind_power_guard(a)
+        if any(session.logind_power_value(key) != value for key, value in entries):
+            return False
+    except (OSError, Refused):
+        return False
     path = Path(a["path"])
     return path.is_file() and ("content" not in a or path.read_text(errors="replace").strip() == a["content"].strip()) and (
         not a.get("unit") or _runs(a["unit"]))
@@ -838,6 +941,7 @@ PROOF: dict[str, Callable[[Args], bool]] = {
     "remove_package": lambda a: not _has(a),
     "restore_file": _file,
     "write_config": _file,
+    "power_behavior": _power_proof,
 }
 
 
@@ -890,6 +994,11 @@ ALL: dict[str, Action] = {x.name: x for x in (
     Action("network_by_itself", "let one saved connection come up by itself at every boot; take net from network", ("net",),
            check_net, _connect_itself, "подключать эту сеть самой при включении", change=True),
     Action("sound_on", "", (), check_none, _sound_on, "включить звук", change=True, menu=False),
+    Action("power_behavior", "set what happens when the laptop lid closes or the power button is pressed; "
+           "use event lid or power, "
+           "behavior sleep or ignore. Finds the real handler (PowerDevil or logind); do not edit logind or run shell commands "
+           "for this. Applies to AC, battery and low battery if using Plasma",
+           ("event", "behavior"), check_power, _power, "настроить питание: {event}, {behavior}", change=True),
     Action("disable_unit", "stop a service and keep it off", ("unit",), check_unit_stop, _disable,
            "выключить {unit}", change=True),
     Action("remove_package", "remove a package", ("package",), check_remove, _remove,
@@ -939,6 +1048,10 @@ def describe(name: str, args: Args, *, tech: bool = True) -> str:
     if not act.say:
         return name
     values = {k: args.get(k, "") for k in act.params}
+    if name == "power_behavior":
+        event = {"lid": "при закрытии крышки", "power": "при нажатии кнопки питания"}.get(values["event"], "")
+        behavior = {"sleep": "переходить в сон", "ignore": "ничего не делать"}.get(values["behavior"], "")
+        return f"{behavior} {event}".strip()
     if name == "restart_unit" and values["unit"].removesuffix(".service") == "systemd-logind":
         return f"перечитать настройки {session.LOGIND}"
     if known := service(str(values.get("unit", ""))):
