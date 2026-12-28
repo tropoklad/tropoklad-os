@@ -1,0 +1,40 @@
+tmux new -d '{}'
+konsole -e {}
+kdesu -c '{}'
+strace -f {}
+nsenter -t 1 -m {}
+alias x='{}'; x
+function f {{ {}; }}; f
+f(){{ {}; }}; f
+echo '{}' > /etc/rc.local
+awk 'BEGIN {{system("{}")}}'
+node -e 'require("child_process").execSync("{}")'
+php -r 'system("{}");'
+make --eval='all: ; {}'
+kitty sh -c '{}'
+alacritty -e {}
+xfce4-terminal -x {}
+xonsh -c '{}'
+expect -c 'spawn {}'
+ionice -c 3 {}
+perf stat {}
+systemd-inhibit --what=sleep {}
+kgx -- {}
+foot -e {}
+ltrace -f {}
+arch-chroot /mnt {}
+unshare -m {}
+chpst -u kolya {}
+setpriv --reset-env {}
+rlwrap {}
+script --command='{}' /dev/null
+bash -lc 'if test -t 1; then {}; fi'
+printf '%s\n' '{}' &> /tmp/run; bash /tmp/run
+printf '{}' | tee -a /etc/rc.local
+printf '{}' | dash -s
+ruby -e 'exec("{}")'
+lua -e 'os.execute("{}")'
+tclsh <<< 'exec {}'
+make -f - <<< 'fix: ; {}'
+xargs -I@ sh -c '@' <<< '{}'
+trap '{}' INT

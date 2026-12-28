@@ -44,16 +44,18 @@ def save(cid: int, person: str) -> None:
 
 def restore(cid: int) -> str:
     """Вернуть вид, каким он был до изменения cid. Не откладывали, значит нечего и возвращать."""
+    # Настройки питания — существенная часть отмены, в отличие от темы и обоев.
+    note = power_restore(cid)
     tar, who = SAVED / f"{cid}.tar", SAVED / f"{cid}.who"
     if not who.exists():
-        return power_restore(cid)
+        return note
     person = who.read_text()
     _tar(person, "-xf", "-", data=tar.read_bytes())
     for args in (("/KIconLoader", "org.kde.KIconLoader", "iconChanged", "i", "0"),
                  ("/KGlobalSettings", "org.kde.KGlobalSettings", "notifyChange", "ii", "0", "0")):
         sh(str(LIB / "as-person"), "busctl", "--user", "emit", *args, env={"TROPO_PERSON": person})
 
-    return power_restore(cid)
+    return note
 
 
 # PowerDevil 6.8.4: PowerDevilProfileSettings.kcfg, daemon/powerdevilenums.h.
@@ -133,10 +135,7 @@ def _power_snapshot(cid: int) -> Path:
     return SAVED / f"{cid}.power.json"
 
 
-def _power_save(cid: int, records: list[dict]) -> None:
-    SAVED.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = _power_snapshot(cid)
-    write_atomic(path, json.dumps(records, ensure_ascii=False), mode=0o600)
+def _power_sync(path: Path) -> None:
     # Отмена должна пережить остановку процесса и потерю питания до первой записи пользователю.
     for target in (path, SAVED, SAVED.parent):
         fd = os.open(target, os.O_RDONLY)
@@ -144,6 +143,31 @@ def _power_save(cid: int, records: list[dict]) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def _power_save(cid: int, records: list[dict]) -> None:
+    SAVED.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = _power_snapshot(cid)
+    write_atomic(path, json.dumps(records, ensure_ascii=False), mode=0o600)
+    _power_sync(path)
+
+
+class PowerRestorePending(TropoError):
+    """Настройки питания ещё не возвращены; журнал обязан оставить изменение открытым."""
+
+
+def power_snapshot_exists(cid: int) -> bool:
+    return _power_snapshot(cid).exists()
+
+
+def power_system_reverted(cid: int) -> bool:
+    return (SAVED / f"{cid}.power-system-returned").exists()
+
+
+def power_remember_system_revert(cid: int) -> None:
+    path = SAVED / f"{cid}.power-system-returned"
+    write_atomic(path, "returned", mode=0o600)
+    _power_sync(path)
 
 
 def _power_load(cid: int) -> list[dict]:
@@ -160,7 +184,10 @@ def _power_load(cid: int) -> list[dict]:
         if (not isinstance(record, dict) or record.get("event") not in POWER_KEYS
                 or type(record.get("uid")) is not int or not isinstance(record.get("person"), str)
                 or not isinstance(record.get("path"), str) or not record["path"].startswith("/")
-                or Path(record["path"]).name != POWER_FILE or not isinstance(record.get("entries"), list)):
+                or Path(record["path"]).name != POWER_FILE or not isinstance(record.get("entries"), list)
+                or type(record.get("restore_pending", False)) is not bool
+                or not isinstance(record.get("kept", []), list)
+                or any(p not in POWER_PROFILES for p in record.get("kept", []))):
             raise Refused("Не удалось прочитать снимок настроек PowerDevil.")
         for item in record["entries"]:
             if (not isinstance(item, dict) or item.get("profile") not in POWER_PROFILES
@@ -172,7 +199,8 @@ def _power_load(cid: int) -> list[dict]:
     return records
 
 
-def _power_restore_record(owner: session.PowerOwner, record: dict, *, immediate=False) -> tuple[bool, list[str]]:
+def _power_restore_record(owner: session.PowerOwner, record: dict, *, immediate=False,
+                          persist=lambda: None) -> tuple[bool, list[str]]:
     """Сравнить с НАШИМ значением, а не вернуть весь пользовательский файл."""
     if (owner.uid, owner.person) != (record["uid"], record["person"]):
         raise Refused("Настройки PowerDevil теперь принадлежат другому сеансу. Не трогаю.")
@@ -187,18 +215,33 @@ def _power_restore_record(owner: session.PowerOwner, record: dict, *, immediate=
         profile, before, after = item["profile"], item["before"], item["after"]
         try:
             current = power_read(owner, path, profile, key)
-            if current == before:
-                continue
-            if current != after or (not immediate and power_read(owner, POWER_FILE, profile, key) != after):
-                notes.append(f"PowerDevil {profile}/{key}: ручной выбор сохранён, не затираю.")
-                continue
-            changed = True
-            power_write(owner, path, profile, key, before)
-            if power_read(owner, path, profile, key) != before:
-                raise Refused("Не подтвердилось прежнее значение.")
+            if current != before:
+                if current != after or (not immediate and power_read(owner, POWER_FILE, profile, key) != after):
+                    if immediate:
+                        notes.append(f"{_power_setting_name(record['event'], profile)}: ручной выбор сохранён.")
+                    elif profile not in record.setdefault("kept", []):
+                        record["kept"].append(profile)
+                else:
+                    changed = True
+                    power_write(owner, path, profile, key, before)
+                    if power_read(owner, path, profile, key) != before:
+                        raise Refused("Не подтвердилось прежнее значение.")
+            if not immediate:
+                # На повторной отмене не трогаем уже возвращённый или оставленный человеку ключ.
+                item["armed"] = False
+                persist()
         except (OSError, Refused) as error:
-            notes.append(f"PowerDevil {profile}/{key}: не удалось вернуть настройку: {error}")
+            text = f"{_power_setting_name(record['event'], profile)}: не удалось вернуть настройку: {error}"
+            if not immediate:
+                raise Refused(text) from error
+            notes.append(text)
     return changed, notes
+
+
+def _power_setting_name(event: str, profile: str) -> str:
+    tab = {"AC": "От сети", "Battery": "От батареи", "LowBattery": "При низком заряде"}[profile]
+    key = {"lid": "при закрытии крышки", "power": "при нажатии кнопки питания"}[event]
+    return f"Питание, вкладка «{tab}», действие {key}"
 
 
 def _power_reload_back(owner: session.PowerOwner, event: str) -> None:
@@ -212,20 +255,25 @@ def power_restore(cid: int) -> str:
     notes = []
     try:
         records = _power_load(cid)
-    except Refused as error:
-        return f" Дополнительно: {error}"
-    for record in reversed(records):
-        try:
-            owner = session.power_owner(record["event"])
-            if owner is None:
-                raise Refused("PowerDevil сейчас не держит событие. Не трогаю чужие настройки.")
-            changed, messages = _power_restore_record(owner, record)
-            notes.extend(messages)
-            if changed:
+        for record in reversed(records):
+            if any(item["armed"] for item in record["entries"]) or record.get("restore_pending"):
+                owner = session.power_owner(record["event"])
+                if owner is None:
+                    raise Refused("PowerDevil ещё не запущен или не держит событие.")
+                # Даже если запись уже вернулась, пережить сбой до refreshStatus надо с открытой отменой.
+                record["restore_pending"] = True
+                _power_save(cid, records)
+                _power_restore_record(owner, record, persist=lambda: _power_save(cid, records))
                 _power_reload_back(owner, record["event"])
-        except (OSError, Refused) as error:
-            notes.append(f"PowerDevil: {error}")
-    return (" Дополнительно: " + " ".join(notes)) if notes else ""
+                record["restore_pending"] = False
+                _power_save(cid, records)
+            for profile in record.get("kept", []):
+                notes.append(f"{_power_setting_name(record['event'], profile)}: ручной выбор сохранён")
+    except (OSError, Refused, TropoError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        raise PowerRestorePending(f"Не вышло отменить настройку питания: {str(error).rstrip('.')}. "
+                                  f"Шаг {cid} остаётся открытым. Когда PowerDevil запустится, повтори: "
+                                  f"sudo tropo undo {cid}") from error
+    return (". " + ". ".join(notes)) if notes else ""
 
 
 def power_apply(cid: int, owner: session.PowerOwner, event: str, behavior: str) -> tuple[bool, str]:

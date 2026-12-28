@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import actions, codex, engine, health, journal, known, model, pantry, session
-from .actions import ALL, Refused, describe, stays
+from .actions import ALL, Hidden, Refused, describe, stays
 from .base import TropoError, load_config, sh
 
 SYSTEM = """You are Tropo, the maintenance agent of an Arch Linux computer. You work in steps.
@@ -23,6 +23,7 @@ Change something:
 %s
 Stop:
 - finish(summary): "summary" tells the person in Russian, in one or two plain sentences, what was wrong and what you did.
+  For a check-up, name what you checked and what works, even if nothing needed fixing.
   If the person also asked how or why, answer that too, in up to five short sentences.
 
 Rules:
@@ -240,7 +241,8 @@ def run(goal: str, screen: Screen, by: str, look_only: bool = False,
                 answer = "No snapshot available. Saved as a proposal. Nothing changed."
             observed = action in looks
             if len(report.changes) > before and left and not left():
-                report.summary = "Проверка прошла. Выполнено: " + ", ".join(report.did) + "."
+                reason = why + (" " if why.endswith((".", "?", "!")) else ". ") if why else ""
+                report.summary = reason + "Проверка прошла. Выполнено: " + ", ".join(report.did) + "."
                 break
         seen.add(key)
         short = {k: v[:200] for k, v in args.items()}
@@ -322,6 +324,15 @@ def _suggest(names: list[str], talk: list[dict[str, str]], report: Report, scree
 
 def _step(action: str, args: dict[str, str], why: str, report: Report, screen: Screen, by: str) -> str:
     act = ALL[action]
+    if action == "run_command":
+        view = None
+        try:
+            view = actions.check_view(args)
+            screen.say(f"  смотрю: {view['command']}")
+            return actions.view(view).out
+        except Refused as e:
+            if view or isinstance(e, Hidden):
+                return f"Refused: {e}"
     try:
         args = act.check(args)
     except Refused as e:
@@ -339,11 +350,11 @@ def _step(action: str, args: dict[str, str], why: str, report: Report, screen: S
             plan, _, _ = games.prepare()
             text += f"\n{plan.describe()}\n{upgrade.news(plan.since)}"
         if action == "write_config":
-            text += "\n\n" + args["content"]
+            text = actions.visible(text + "\n\n" + args["content"])
         if not screen.ask(text):
             return "The person said no. Do not do this. Suggest something else or finish."
     done = engine.apply([(action, args)], report.goal[:200], why, by)
-    if done.ok and done.saved_only:
+    if action == "power_behavior" and done.ok and done.saved_only:
         report.changes.append(done.id)
         if said in report.back:
             report.back.remove(said)
@@ -443,7 +454,9 @@ def undo_last(goal: str, screen: Screen) -> Report:
         if not screen.ask(f"Отменить последний шаг: {title}?"):
             return Report(goal, "Ничего не менял. Другой шаг отменяется в окне «Тропо»: "
                                 "открой его на тропе и нажми «Отменить этот шаг».", answered=True)
-        engine.undo(row["id"])
+        text = engine.undo(row["id"])
+        if any(n == "power_behavior" for n, _ in json.loads(row["steps"])):
+            title = text
     except (TropoError, OSError) as error:
         return Report(goal, str(error), answered=True)
     return Report(goal, f"Отменил: {title}.", answered=True)

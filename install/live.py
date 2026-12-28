@@ -1,5 +1,6 @@
 """Проверки на загрузочной флешке и подготовка установки."""
 
+import getpass
 import json
 import os
 import re
@@ -18,6 +19,7 @@ BAD = "не заработает"
 UNKNOWN = "не смог проверить"
 MODELS = Path(__file__).with_name("models.toml")
 EFI = Path("/sys/firmware/efi")
+IWD = Path("/var/lib/iwd")
 
 
 def run(*args, timeout=8):
@@ -200,13 +202,52 @@ def networks(device):
     return sorted(found, reverse=True)
 
 
-def connect(device, name):
-    # iwctl сам спрашивает пароль без эха в терминале, до запуска tee.
-    try:
-        result = subprocess.run(["iwctl", "station", device, "connect", name], timeout=120)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0 and active(device) == name
+def stored(name, kind, folder):
+    """Файл, где iwd держит сеть. Имя с необычными знаками он пишет шестнадцатеричным."""
+    stem = name if re.fullmatch(r"[A-Za-z0-9 _-]+", name) else "=" + name.encode().hex()
+    return folder / f"{stem}.{kind}"
+
+
+def connect(device, name, password, hidden, folder):
+    """Подключить сеть. Пусто: вышло, иначе что сказать человеку.
+
+    Пароль кладём в запись iwd сами. Вызванный одной командой iwctl 3.12 спрашивает его, показывает на экране и бросает,
+    для скрытой сети не спрашивает вовсе, а в параметрах пароль виден всем в списке программ.
+    """
+    path = stored(name, "psk" if password else "open", folder)
+    data = ["[Settings]\nHidden=true\n"] if hidden else []
+    if password:
+        value = re.sub("^ +", lambda m: r"\s" * len(m[0]), password.replace("\\", r"\\"))
+        data.append(f"[Security]\nPassphrase={value}\n")
+    path.unlink(missing_ok=True)
+    if data:
+        draft = folder / ".tropo"              # iwd следит за папкой: половину записи он прочесть не должен
+        draft.unlink(missing_ok=True)
+        with os.fdopen(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write("\n".join(data))
+        draft.replace(path)
+        time.sleep(1)
+    tries = 0
+    for turn in range(80):
+        # iwd может подключаться и сам, как только прочёл запись: тогда нашу команду он отвергнет. Поэтому верим состоянию.
+        state = dict(stations() or []).get(device)
+        if state == "connected" and active(device) == name:
+            return ""
+        if state == "disconnected":
+            if tries == 2:
+                break
+            if any(found == name for _, found, _, _ in networks(device)):
+                tries += 1                     # после отказа iwd на первый вызов ждёт пароль от человека, запись берёт на второй
+                run("iwctl", "--dont-ask", "--", "station", device, "connect", name, timeout=60)
+                continue
+            if turn % 10 == 0:
+                run("iwctl", "station", device, "scan")
+        time.sleep(0.5)
+    path.unlink(missing_ok=True)               # с неверным паролем iwd стучался бы в сеть снова и снова
+    run("systemctl", "restart", "iwd")         # отвергнутый пароль iwd держит в памяти и проверил бы им следующий, верный
+    if not tries:
+        return f"Сеть «{name}» не отвечает. Проверь имя до буквы и подойди ближе к роутеру."
+    return "Не удалось подключиться. " + ("Проверь пароль и попробуй ещё раз." if password else "Попробуй ещё раз.")
 
 
 def active(device):
@@ -216,8 +257,13 @@ def active(device):
 
 
 def wifi():
+    alternative = "Подключи кабель или раздай интернет с телефона по USB."
     devices = stations() or []
-    if not devices or any(state == "connected" for _, state in devices):
+    if not devices:
+        if not run("ip", "route", "show", "default"):      # по кабелю уже есть, пугать нечем
+            print("Не нашёл Wi-Fi.", alternative)
+        return
+    if any(state == "connected" for _, state in devices):
         return
     device = devices[0][0]
     run("iwctl", "station", device, "scan")
@@ -228,45 +274,61 @@ def wifi():
             break
     choices = networks(device)
     if not choices:
-        print("Не нашёл сетей Wi-Fi.")
-        return
+        print("Не нашёл сетей Wi-Fi.", alternative)
+    other = str(len(choices) + 1)
+    labels = {"psk": "пароль", "open": "без пароля", "8021x": "логин и пароль"}
     while True:
         for i, (power, name, kind, _) in enumerate(choices, 1):
-            print(f"{i}. {name} ({power} дБм, {kind})")
+            print(f"{i}. {name} ({power} дБм, {labels[kind]})")
+        print(f"{other}. Моей сети нет в списке")
         answer = input("Номер сети Wi-Fi или Enter для пропуска: ").strip()
         if not answer:
             return
-        if answer not in {str(i) for i in range(1, len(choices) + 1)}:
+        hidden = answer == other
+        if hidden:
+            name, kind = input("Введи имя скрытой сети Wi-Fi: "), "psk"
+            if not name.isprintable() or not 0 < len(name.encode()) <= 32:
+                print("Проверь имя сети и попробуй ещё раз.")
+                continue
+        elif answer in {str(i) for i in range(1, len(choices) + 1)}:
+            _, name, kind, _ = choices[int(answer) - 1]
+        else:
             continue
-        _, name, kind, _ = choices[int(answer) - 1]
         if kind == "8021x":
-            print("Для этой сети нужны дополнительные настройки.")
+            print("Здесь нельзя войти в сеть с логином и паролем.", alternative)
             continue
+        password = ""
         if kind == "psk":
-            print("Введи пароль Wi-Fi по запросу Passphrase. Он не будет виден.", flush=True)
-        if connect(device, name):
-            print("Wi-Fi подключён.")
-            return
-        print("Не удалось подключиться. Проверь пароль и попробуй ещё раз.")
+            password = getpass.getpass("Пароль Wi-Fi, он не виден" + (" (сеть без пароля: просто Enter): " if hidden else ": "))
+            if (password or not hidden) and not re.fullmatch("[ -~]{8,63}", password):
+                print("Пароль Wi-Fi это от 8 до 63 латинских букв, цифр и знаков. Попробуй ещё раз.")
+                continue
+        print("Ищу сеть, это до полминуты." if hidden else "Подключаюсь.", flush=True)
+        if trouble := connect(device, name, password, hidden, IWD):
+            print(trouble)
+            continue
+        print("Wi-Fi подключён.")
+        return
 
 
 def profile(name, kind, folder):
     # Список байтов сохраняет пробелы, кавычки и точки с запятой в имени сети.
     ssid = "".join(f"{b};" for b in name.encode())
+    settings = read(stored(name, kind, folder))
     data = f"[connection]\nid=Wi-Fi\ntype=wifi\nautoconnect=true\n\n[wifi]\nssid={ssid}\n"
+    if re.search(r"^Hidden=(?:true|1)$", settings, re.M):
+        data += "hidden=true\n"                # без этого NetworkManager скрытую сеть не ищет
     if kind == "open":
         return data
     if kind != "psk":
         return None
-    stem = name if re.fullmatch(r"[A-Za-z0-9 _-]+", name) else "=" + name.encode().hex()
-    settings = read(folder / (stem + ".psk"))
     password = re.search(r"^Passphrase=(.+)$", settings, re.M) or re.search(r"^PreSharedKey=([\da-fA-F]{64})$", settings, re.M)
     if password:
         return data + f"\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={password[1]}\n"
     return None
 
 
-def transfer(target, folder=Path("/var/lib/iwd")):
+def transfer(target, folder=IWD):
     for device, state in stations() or []:
         if state != "connected":
             continue

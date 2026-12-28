@@ -32,12 +32,12 @@ class Live(unittest.TestCase):
             "lspci": "00:02.0 VGA [0300]: Intel [8086:1234]\n\tKernel driver in use: i915",
             "iwctl station wlan0 get-networks rssi-dbms": f"Cafe open -8400\n > {SSID}    psk   -3700",
             "iwctl station wlan0 show": f" Connected network   {SSID}\n",
-            "iwctl station list": " wlan0 connected no",
+            "iwctl station list": " wlan0 connected no", "systemctl": "",
             "curl": "HTTP/2 200",
         }
         self.run_mock = self.enterContext(patch.object(live, "run", side_effect=self.fake))
 
-    def fake(self, *args):
+    def fake(self, *args, **_):
         return self.commands[" ".join(args) if args[0] == "iwctl" else args[0]]
 
     def test_one_lost_connection_is_not_offline(self):
@@ -111,16 +111,89 @@ class Live(unittest.TestCase):
         self.assertIn("ssid=" + "".join(f"{b};" for b in SSID.encode()), target.read_text())
         self.assertNotIn("test secret", self.out.getvalue())
 
-    @patch("builtins.input", side_effect=["1", ""])
-    @patch.object(live.time, "sleep")
-    @patch.object(subprocess, "run", return_value=Mock(returncode=1))
-    def test_wrong_password(self, command, _sleep, _input):
-        self.commands["iwctl station list"] = " wlan0 disconnected no"
-        self.commands["iwctl station wlan0 scan"] = ""
-        live.wifi()
-        command.assert_called_once_with(["iwctl", "station", "wlan0", "connect", SSID], timeout=120)
+    def choose_wifi(self, answers, *passwords, listing="", active=""):
+        """Выбор сети: что человек набрал, видна ли сеть и к какой подключились. Возвращает команды подключения."""
+        self.commands.update({"iwctl station list": " wlan0 disconnected no", "iwctl station wlan0 scan": "",
+                              "iwctl station wlan0 get-networks rssi-dbms": listing,
+                              "iwctl station wlan0 show": f" Connected network {active}"})
+        connects = []
+
+        def fake(*args, **_):
+            if "connect" in args:
+                connects.append(args)
+                return None                    # iwd уже подключается сам и нашу команду отверг: это ещё не отказ
+            if args == ("iwctl", "station", "list") and active and (connects or len(list(Path(self.root).iterdir())) > 1):
+                states.append("connected" if "connecting" in states else "connecting")
+                return f" wlan0 {states[-1]} no"
+            return self.fake(*args)
+        states = []
+        self.run_mock.side_effect = fake
+        with (patch.object(live, "IWD", self.root), patch.object(live.time, "sleep"),
+              patch("builtins.input", side_effect=answers), patch.object(live.getpass, "getpass", side_effect=passwords)):
+            live.wifi()
+        return connects
+
+    def test_wrong_password(self):
+        connects = self.choose_wifi(["1", ""], "nevernyj", listing=f" {SSID} psk -3700")
+        self.assertEqual(connects, [("iwctl", "--dont-ask", "--", "station", "wlan0", "connect", SSID)] * 2)
         self.assertIn("-37 дБм", self.out.getvalue())
         self.assertIn("Проверь пароль", self.out.getvalue())
+        self.assertEqual([p.name for p in self.root.iterdir()], ["efivars"])       # иначе iwd стучался бы снова и снова
+        # iwd держит отвергнутый пароль в памяти: следующий, верный, он проверил бы старым. Удалённой записи для этого мало.
+        self.assertEqual(self.run_mock.call_args_list[-1].args, ("systemctl", "restart", "iwd"))
+
+    def test_password_is_not_shown(self):
+        # iwctl 3.12 одной командой спрашивает пароль, показывает его и бросает. Поэтому спрашиваем сами.
+        self.choose_wifi(["1", "1"], "short", " parol iz\\doma", listing=f" {SSID} psk -3700", active=SSID)
+        path = self.root / ("=" + SSID.encode().hex() + ".psk")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.read_text(), "[Security]\nPassphrase=\\sparol iz\\\\doma\n")
+        for word in ("от 8 до 63", "Wi-Fi подключён"):
+            self.assertIn(word, self.out.getvalue())
+        self.assertNotIn("parol", self.out.getvalue() + str(self.run_mock.call_args_list))
+        self.assertIn("\npsk=\\sparol iz\\\\doma\n", live.profile(SSID, "psk", self.root))
+        self.assertNotIn("hidden", live.profile(SSID, "psk", self.root))
+
+    def test_open_wifi(self):
+        self.choose_wifi(["1"], listing=" Cafe open -40", active="Cafe")
+        self.assertEqual([p.name for p in self.root.iterdir()], ["efivars"])
+        self.assertIn("Wi-Fi подключён", self.out.getvalue())
+
+    def test_hidden_wifi(self):
+        name = SSID + "; $(id)"
+        self.choose_wifi(["1", name], "parol iz doma", active=name)
+        for word in ("Моей сети нет в списке", "кабель", "телефона по USB", "Wi-Fi подключён"):
+            self.assertIn(word, self.out.getvalue())
+        text = (self.root / ("=" + name.encode().hex() + ".psk")).read_text()
+        self.assertEqual(text, "[Settings]\nHidden=true\n\n[Security]\nPassphrase=parol iz doma\n")
+        # Переезд в систему: без hidden=true NetworkManager такую сеть не ищет.
+        self.assertIn("\nhidden=true\n", live.profile(name, "psk", self.root))
+        self.choose_wifi(["1", "Cafe"], "", active="Cafe")
+        self.assertEqual((self.root / "Cafe.open").read_text(), "[Settings]\nHidden=true\n")
+        self.assertIn("\nhidden=true\n", live.profile("Cafe", "open", self.root))
+
+    def test_hidden_wifi_refused(self):
+        self.assertEqual(self.choose_wifi(["1", "Cafe", ""], "parol123"), [])
+        self.assertIn("Сеть «Cafe» не отвечает. Проверь имя", self.out.getvalue())
+        self.assertNotIn("Проверь пароль", self.out.getvalue())
+        self.choose_wifi(["1", "bad\x1b[2J", "1", "ю" * 17, "1", "", ""])
+        self.assertEqual(self.out.getvalue().count("Проверь имя сети"), 3)
+        self.assertNotIn("\x1b", self.out.getvalue())
+        self.assertEqual([p.name for p in self.root.iterdir()], ["efivars"])
+
+    def test_cable_without_wifi(self):
+        self.commands.update({"iwctl station list": "", "ip": ""})
+        live.wifi()
+        self.assertIn("Не нашёл Wi-Fi", self.out.getvalue())
+        self.out.truncate(self.out.seek(0))
+        self.commands["ip"] = "default via 192.168.1.1 dev enp1s0"
+        live.wifi()
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_enterprise_wifi(self):
+        self.assertEqual(self.choose_wifi(["1", ""], listing="Office 8021x -30"), [])
+        for word in ("кабель", "телефона по USB", "Моей сети нет в списке"):
+            self.assertIn(word, self.out.getvalue())
 
     def test_empty_disk(self):
         self.commands["lsblk"] = json.dumps({"blockdevices": [DISK]})
@@ -144,6 +217,18 @@ class Live(unittest.TestCase):
 
 
 class Installer(unittest.TestCase):
+    def test_first_command(self):
+        finish = Path("install/tropo-install").read_text().split('step "Готово"')[-1]
+
+        def message(desktop):
+            script = 'declare -A A=([desktop]="$1")\n' + finish
+            return subprocess.check_output(["bash", "-c", script, "install", desktop], text=True)
+
+        self.assertIn("Начать: tropo.", message("yes"))
+        self.assertNotIn("htop", message("yes"))
+        self.assertIn('tropo do "поставь htop"', message("no"))
+        self.assertIn("как дела", message("no"))
+
     def simulate(self, *args):
         # Только начало установщика. Даже при поломке проверки разметка сюда не попадает.
         script = Path("install/tropo-install").read_text().split("    [[ -n $(disks) ]]")[0] + "    exit 99\nfi\n"

@@ -1,0 +1,150 @@
+wpctl status
+pactl list short sinks
+systemctl --user restart pipewire wireplumber
+speaker-test -c 2 -t wav
+amixer -c 0 sset Master unmute
+aplay -l
+arecord -L
+journalctl --user -b -u pipewire
+pactl set-default-sink 1
+wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+alsactl restore
+fuser -v /dev/snd/*
+rm -r ~/.local/state/wireplumber
+pacman -Qs pulseaudio
+pactl load-module module-loopback
+pw-cli ls Node
+bluetoothctl devices Connected
+rfkill unblock bluetooth
+ip -br address
+ip route get 1.1.1.1
+nmcli device wifi rescan
+nmcli connection show --active
+resolvectl status
+resolvectl flush-caches
+iw dev wlan0 link
+sudo systemctl restart iwd
+networkctl status enp2s0
+sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+cat /etc/resolv.conf
+ping -c 3 archlinux.org
+ss -lntup
+journalctl -b -u iwd -g timeout
+sudo modprobe iwlwifi
+nmcli radio wifi on
+sudo systemctl enable --now NetworkManager.service
+ip link set enp1s0 up
+lpstat -t
+lpinfo -v
+lpoptions -d Office
+sudo cupsd -t
+sudo systemctl restart cups.service
+journalctl -b -u cups.service
+sudo cupsaccept Office
+lp -d Office /usr/share/cups/data/testprint
+cancel -a Office
+sudo gpasswd -a kolya lp
+avahi-browse -rt _ipp._tcp
+lsusb -t
+sudo systemctl enable --now avahi-daemon
+tail -n 50 /var/log/cups/error_log
+pacman -Ss gutenprint
+sudo cupsenable Office
+lspci -k | grep -A3 VGA
+glxinfo -B
+vulkaninfo --summary
+nvidia-smi -q
+lsmod | grep nouveau
+journalctl -b -k -g amdgpu
+cat /sys/class/drm/card1-HDMI-A-1/status
+xrandr --listproviders
+kscreen-doctor -o
+sudo mkinitcpio -P
+pacman -Q mesa vulkan-radeon
+vainfo --display drm
+dmesg -T | grep -i firmware
+modinfo nvidia | grep vermagic
+xrandr --output eDP-1 --brightness 0.9
+killall kwin_effects_demo
+rg 'kwin_wayland' ~/.config
+ls -l /dev/dri/by-path
+lsblk -f
+findmnt --verify --verbose
+sudo mount -a
+df -i /home
+sudo btrfs scrub status /
+sudo smartctl -H /dev/sda
+sudo nvme smart-log /dev/nvme0
+sudo tune2fs -l /dev/sda2 | grep state
+du -h -d1 /var | sort -h
+sudo fstrim -av
+systemctl enable --now fstrim.timer
+sudo blkid -o list
+cat /proc/mdstat
+sudo pvs
+sudo vgchange -ay
+journalctl -b -k -g 'I/O error'
+find /var/log -name '*shutdown*' -ls
+sudo cp -a /etc/fstab /etc/fstab.bak
+sudo pacman -Syu
+pacman -Qdtq
+sudo pacman -S archlinux-keyring
+pacman -Qo /usr/bin/reboot
+pacman -F shutdown
+sudo pacman -Fy
+pacman -Qkk systemd
+sudo paccache -rk2
+sudo pacman-key --init
+sudo pacman-key --populate archlinux
+sudo pacdiff
+rg 'upgraded linux' /var/log/pacman.log
+pacman -Si kexec-tools
+sudo reflector --latest 10 --sort rate --save /etc/pacman.d/mirrorlist
+sudo pacman -D --asexplicit linux
+sudo mkinitcpio -p linux
+checkupdates | grep systemd
+paru -Si reboot-notifier
+systemctl --failed
+systemctl daemon-reload
+sudo systemctl reset-failed
+systemctl list-dependencies --reverse dbus.service
+systemctl show -p CanReload systemd-logind
+sudo systemctl reload dbus.service
+systemctl status reboot.target
+systemctl is-enabled poweroff.target
+systemctl cat systemd-halt.service
+journalctl -b -1 -g 'systemctl restart dbus'
+last -x | grep reboot
+man systemd-shutdown
+sudo systemctl restart sshd.service
+systemctl --user import-environment DISPLAY
+loginctl show-user kolya
+pkill --full -u kolya 'python3 /home/kolya/notify.py'
+pkill -u kolya -f 'node /opt/app/server.js'
+killall -HUP dnsmasq
+python3 -c "print('reboot required')"
+perl -pi -e 's/halt/0/g' settings.conf
+ls -al ~/.config/autostart
+cp /etc/xdg/autostart/picom.desktop ~/.config/autostart/
+mv ~/.config/autostart/reboot.desktop ~/backup/
+rm ~/.config/autostart/shutdown.desktop
+grep -R 'loginctl terminate-user' ~/.config/systemd
+sed -i '/systemctl restart dbus/d' ~/.profile
+git diff -- shutdown.sh
+git log -S 'pkill -u kolya' -- .xinitrc
+cat ~/.config/autostart/poweroff.desktop
+find ~/.config -iname '*reboot*' -print
+systemctl --user list-unit-files --state=enabled
+systemctl --user disable --now picom.service
+systemctl --user daemon-reload
+crontab -l | grep '@reboot'
+echo 'export EDITOR=vim' >> ~/.profile
+printf 'Hidden=true\n' >> ~/.config/autostart/clipit.desktop
+sudo systemctl set-default graphical.target
+journalctl --user -b -p err
+systemd-analyze blame | head
+systemd-analyze critical-chain graphical.target
+systemctl list-jobs
+sudo systemctl edit cups
+sudo systemctl restart systemd-timesyncd
+timedatectl set-ntp true

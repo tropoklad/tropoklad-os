@@ -446,6 +446,33 @@ class Upgrade(unittest.TestCase):
         self.assertNotIn('Перезагрузи компьютер', done.text)
         self.snap.revert.assert_not_called()
 
+    def test_dkms_headers_from_pkgbase(self):
+        from tropo import upgrade
+
+        kernel = '7.3.11-zen1-1-zen'
+        pkgbase = self.root / kernel / 'pkgbase'
+        pkgbase.parent.mkdir()
+        line = f'==> ERROR: Missing {kernel} kernel headers for module foo/1.'
+        raw, log = self._hook_fixture([('70-dkms-install.hook', 'Install DKMS modules', [line, line], False)])
+        for name in (None, 'custom', 'linux; bad', 'linux', 'linux-zen', 'linux-lts', 'linux-hardened'):
+            with self.subTest(name=name):
+                if name:
+                    pkgbase.write_text(name + '\n')
+                report = upgrade.hook_failures(raw, log)
+                self.assertFalse(report.fatal)
+                self.assertFalse(report.reboot_safe)
+                text = report.warning
+                self.assertEqual(text.count(f'Драйвер foo/1 не готов для ядра {kernel}: нет заголовков.'), 1)
+                self.assertNotIn('Missing', text)
+                self.assertNotIn('==>', text)
+                self.assertIn('Не перезагружай компьютер', text)
+                if name in (None, 'custom', 'linux; bad'):
+                    self.assertIn('поставь заголовки для этого ядра', text)
+                    self.assertNotIn('-headers', text)
+                else:
+                    self.assertEqual(text.count(f'sudo pacman -S {name}-headers'), 1)
+                    self.assertNotIn('tropo undo', text)
+
     def test_arch_dkms_zero_exit_and_status(self):
         from tropo import actions, journal, upgrade
         from tropo.base import Done
@@ -479,7 +506,12 @@ class Upgrade(unittest.TestCase):
                 if safe:
                     self.assertEqual(result, upgrade.HookReport(False))
                 else:
-                    for part in ('tropo-fixture/1.0', kern, 'Не перезагружай компьютер', 'tropo undo'):
+                    reason = ('нет заголовков' if missing in child else 'нет зависимости' if depends in child
+                              else 'не собрался' if broken in child else 'установка не подтвердилась')
+                    command = 'dkms status' if missing in child else 'sudo tropo undo'
+                    self.assertEqual(result.warning.count(reason), 1)
+                    self.assertNotRegex(result.warning, r'==>|WARNING|Missing|Error!|[\x60]')
+                    for part in ('tropo-fixture/1.0', kern, 'Не перезагружай компьютер', command):
                         self.assertIn(part, result.warning)
         # Архивный DKMS сообщает о сбое, хотя pacman и настоящий hook вернули 0.
         raw, log = self._hook_fixture([
@@ -878,7 +910,9 @@ class Upgrade(unittest.TestCase):
                     self.assertIn('tropo-fixture/1.0', result.warning)
                     self.assertIn('7.3.11-arch1-2', result.warning)
                     self.assertIn('Не перезагружай компьютер', result.warning)
-                    self.assertIn('tropo undo', result.warning)
+                    command = 'dkms status' if name == 'headers-missing' else 'sudo tropo undo'
+                    self.assertIn(command, result.warning)
+                    self.assertNotRegex(result.warning, r'==>|WARNING|Missing|Error!|[\x60]')
                 elif name == 'progress':
                     self.assertIn('Ordinary probe fails', result.warning)
                     self.assertNotIn('Не удалось сверить', result.warning)
@@ -1031,7 +1065,7 @@ class Upgrade(unittest.TestCase):
         dkms = upgrade.hook_failures(dkms_out, dkms_log)
         self.assertFalse(dkms.fatal)
         self.assertFalse(dkms.reboot_safe)
-        for word in ('tropo-fixture', '7.3.11-arch1-2', 'Could not find module source directory',
+        for word in ('tropo-fixture', '7.3.11-arch1-2', 'нет исходников',
                      'Не перезагружай компьютер', 'tropo undo'):
             self.assertIn(word, dkms.warning)
         self.snap.revert.reset_mock()

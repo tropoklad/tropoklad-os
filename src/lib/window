@@ -6,6 +6,7 @@
 # window start КОМАНДА… запустить tropo с правами, разговор идёт через файлы в личной папке человека; код 1: занято
 # window plain КОМАНДА… то же, но без прав: пароль команда спросит сама и только за то, что без него не прочитать
 # window read           всё, что агент сказал к этому часу; пусто, если разговора не было
+# window cancel МЕТКА  прервать только запрос пароля этого разговора
 # window said           просьба, сказанная голосом; отдаёт один раз
 # window answer да|нет
 # window terminal КОМАНДА… то же, что start, но в видимом терминале
@@ -31,6 +32,17 @@ raise() { # raise ВИД ЗАГОЛОВОК; код 1: такого окна н�
         sleep 0.2
     done
     return 2
+}
+# Замок занят, ответа ещё нет, а pkexec ещё не сменился командой с правами.
+password() {
+    local owner comm state parent
+    [[ -f $dir/auth ]] || return 1
+    read -r owner child <"$dir/auth" || return 1
+    [[ $owner =~ ^[1-9][0-9]*$ && $child =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ $(head -n 2 "$dir/out") == '{"running": true}' ]] || return 1
+    read -r _ comm state parent _ <"/proc/$child/stat" || return 1
+    [[ $comm == '(pkexec)' && $state != Z && $parent == "$owner" ]] || return 1
+    auth=$owner-$child
 }
 case ${1:-} in
 screen)
@@ -67,6 +79,7 @@ preview|start|plain)
     exec 9>"$dir/lock" || exit 2
     flock -n 9 || { rm -f "${dir:?}/key" "$dir/request"; exit 1; }      # прошлый разговор ещё идёт
     [[ -p $dir/in ]] || mkfifo -m600 "$dir/in" || exit 2
+    rm -f "$dir/auth"
     echo '{"running": true}' > "$dir/out" || exit 2
     exec 8>&-   # read уже видит начало нового разговора
     TROPO_PLAIN=$mode setsid "$0" talk "$input" "$@" </dev/null &>/dev/null &
@@ -94,10 +107,16 @@ talk)
     fi
     if [[ ${TROPO_PLAIN:-} == plain ]]; then       # без прав: пароль команда спросит сама, только за журнал служб
         /usr/bin/tropo "$@" <&3 9>&- >>"$dir/out" 2>"$dir/err"
+        code=$?
     else
-        pkexec /usr/bin/tropo "$@" <&3 9>&- >>"$dir/out" 2>"$dir/err"
+        pkexec /usr/bin/tropo "$@" <&3 9>&- >>"$dir/out" 2>"$dir/err" &
+        child=$!
+        echo "$$ $child" >"$dir/auth"
+        wait "$child"
+        code=$?
+        rm -f "$dir/auth"
+        [[ $code == 143 && $(head -n 2 "$dir/out") == '{"running": true}' ]] && code=126
     fi
-    code=$?
     if [[ $writer ]]; then
         # Если отменили ввод пароля, читать из канала уже некому.
         kill "$writer" 2>/dev/null
@@ -106,13 +125,22 @@ talk)
     ((code)) && { tail -n 3 "$dir/err"; printf '\n{"fail": %d}\n' "$code"; } >>"$dir/out"
     printf '\n{"over": true}\n' >>"$dir/out"
     ;;
-read)
+read|cancel)
     exec 8>"$dir/init" || exit 2
     flock -s 8 || exit 2
     exec 9>"$dir/lock" || exit 2
     alone=
     flock -n 9 && alone=1
     [[ -e $dir/out ]] || exit 0
+    if [[ ! $alone ]] && password 2>/dev/null; then
+        if [[ $1 == cancel ]]; then
+            [[ $2 == "$auth" ]] && kill -TERM "$child"
+            exit $?
+        fi
+        printf '{"running":true,"password":"%s"}\n' "$auth"
+        exit 0
+    fi
+    [[ $1 == read ]] || exit 1
     cat "$dir/out" || exit 2
     if [[ $alone && $(tail -n 1 "$dir/out") != '{"over": true}' ]]; then
         printf '\n{"interrupted":true,"end":"Работа прервалась. Проверь, что успело измениться."}\n{"fail":1}\n{"over": true}\n'

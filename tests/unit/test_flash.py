@@ -27,6 +27,25 @@ class Inventory(unittest.TestCase):
             self.assertEqual(disk["path"], "/dev/sdb")
             self.assertIn("Photos", disk["content"])
 
+    def test_skipped_disks(self):
+        usb = dict(type="disk", size=16_000_000_000, rm=True, tran="usb", serial="123")
+        devices = [dict(usb, name="sda", rm=False, tran="ata"), dict(usb, name="sdb", rm=False),
+                   dict(usb, name="sdc", tran=None), dict(usb, name="sdd", ro=True),
+                   dict(usb, name="sde", children=[dict(mountpoints=["/home"])]),
+                   dict(usb, name="sdf", serial=""), dict(usb, name="sdg")]
+        with (patch.object(flash.sys, "platform", "linux"), redirect_stdout(io.StringIO()) as out,
+              patch.object(flash, "run", return_value=json.dumps({"blockdevices": devices}))):
+            self.assertEqual(flash.main(["list"]), 0)
+            self.assertEqual([d["path"] for d in flash.disks()], ["/dev/sdf", "/dev/sdg"])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 6)
+        for letter, reason in zip("bcdef", ("съёмн", "не по USB", "чтения", "систем", "серийн"), strict=True):
+            line, = [line for line in lines if "sd" + letter in line]
+            self.assertIn("16.0 ГБ", line)
+            self.assertIn(reason, line)
+            self.assertRegex(line, "возьми|подключи|сними")
+        self.assertIn("/dev/sdg |", out.getvalue())
+
     def test_mac(self):
         entries = [{"DeviceIdentifier": f"disk{i}"} for i in range(4)]
         usb = dict(Internal=False, RemovableMedia=True, BusProtocol="USB", TotalSize=8192, MediaName="USB")

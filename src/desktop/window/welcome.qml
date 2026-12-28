@@ -25,7 +25,7 @@ QQC.ApplicationWindow {
     readonly property string status: "tropo status --json"
     readonly property string facts: "tropo pc --json"
     readonly property string leave: talk.helper + " open"     // «Тропо» живёт дольше этого окна
-    readonly property string first: talk.helper + " open main --first"
+    readonly property string first: talk.helper + " open main " + (service ? "--first" : "--guide")
     readonly property string search: "tropo finds --welcome"
     property var offers: []
     property string service: ""
@@ -394,9 +394,9 @@ QQC.ApplicationWindow {
             }
         }
         Say {
-            visible: root.topic === "free" && !talk.selection && !root.service && text !== ""
+            visible: !talk.password && root.topic === "free" && !talk.selection && !root.service && text !== ""
             text: talk.question || (talk.busy ? talk.live.length ? "Проверяю ключ, это до двух минут…"
-                : "Введи пароль от компьютера, когда система попросит." : talk.result)
+                : "Работаю…" : talk.result)
             color: !talk.busy && talk.failed ? root.wrong : root.mint
             Accessible.role: Accessible.AlertMessage
         }
@@ -575,8 +575,8 @@ QQC.ApplicationWindow {
             }
         }
         Say {
-            readonly property string now: talk.live.length ? talk.live[talk.live.length - 1] : "введи пароль от компьютера, его спросит система"
-            visible: root.topic === need.topic && root.form !== need.topic && text !== ""
+            readonly property string now: talk.live.length ? talk.live[talk.live.length - 1] : "работаю"
+            visible: !talk.password && root.topic === need.topic && root.form !== need.topic && text !== ""
             text: talk.busy ? now.charAt(0).toUpperCase() + now.slice(1) + "…" : talk.result
             color: !talk.busy && talk.failed ? root.wrong : root.mint
             Accessible.role: Accessible.AlertMessage
@@ -607,53 +607,61 @@ QQC.ApplicationWindow {
         }
     }
 
-    footer: Rectangle {
-        implicitHeight: root.u * 4
-        color: root.deep
-        Rectangle {
-            width: parent.width
-            height: 1
-            color: root.edge
+    footer: ColumnLayout {
+        spacing: 0
+        Password {
+            Layout.fillWidth: true
+            conversation: talk
         }
-        RowLayout {
-            anchors { fill: parent; leftMargin: root.u; rightMargin: root.u }
-            spacing: root.u * 0.6
-
-            Key {
-                flat: true
-                text: root.last ? "Закрыть" : "Пропустить знакомство"
-                onClicked: root.close()
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: root.u * 4
+            color: root.deep
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: root.edge
             }
-            Item { Layout.fillWidth: true }
-            Row {                               // тропа: сколько прошли, в конце клад
-                visible: root.width > root.u * 34
-                spacing: root.u * 0.45
-                Accessible.role: Accessible.StaticText
-                Accessible.name: "Шаг " + (root.step + 1) + " из " + root.steps.length
-                Repeater {
-                    model: root.steps.length
-                    Rectangle {
-                        required property int index
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: root.u * (index === root.step ? 1.4 : 0.5)
-                        height: root.u * 0.5
-                        radius: height / 2
-                        color: index <= root.step ? root.line : root.edge
-                        Behavior on width { NumberAnimation { duration: Kirigami.Units.longDuration } }
+            RowLayout {
+                anchors { fill: parent; leftMargin: root.u; rightMargin: root.u }
+                spacing: root.u * 0.6
+
+                Key {
+                    flat: true
+                    text: root.last ? "Закрыть" : "Пропустить знакомство"
+                    onClicked: root.close()
+                }
+                Item { Layout.fillWidth: true }
+                Row {                               // тропа: сколько прошли, в конце клад
+                    visible: root.width > root.u * 34
+                    spacing: root.u * 0.45
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: "Шаг " + (root.step + 1) + " из " + root.steps.length
+                    Repeater {
+                        model: root.steps.length
+                        Rectangle {
+                            required property int index
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: root.u * (index === root.step ? 1.4 : 0.5)
+                            height: root.u * 0.5
+                            radius: height / 2
+                            color: index <= root.step ? root.line : root.edge
+                            Behavior on width { NumberAnimation { duration: Kirigami.Units.longDuration } }
+                        }
                     }
                 }
-            }
-            Item { Layout.fillWidth: true }
-            Key {
-                visible: root.step > 0
-                text: "Назад"
-                onClicked: root.go(root.step - 1)
-            }
-            Key {
-                id: next
-                highlighted: true
-                text: root.last ? "Открыть Тропо" : "Дальше"
-                onClicked: root.last ? shell.connectSource(root.leave) : root.go(root.step + 1)
+                Item { Layout.fillWidth: true }
+                Key {
+                    visible: root.step > 0
+                    text: "Назад"
+                    onClicked: root.go(root.step - 1)
+                }
+                Key {
+                    id: next
+                    highlighted: true
+                    text: root.last ? "Открыть Тропо" : "Дальше"
+                    onClicked: root.last ? shell.connectSource(root.leave) : root.go(root.step + 1)
+                }
             }
         }
     }
@@ -855,11 +863,10 @@ QQC.ApplicationWindow {
             Title { text: "Что умеет Тропо" }
             Card {
                 Layout.fillHeight: false
-                visible: root.service !== ""
                 Say { text: "Попробуй первую просьбу. Ты сможешь изменить её перед отправкой." }
                 Key {
                     highlighted: true
-                    text: "Проверь, всё ли в порядке"
+                    text: root.service ? "Проверь, всё ли в порядке" : "С чего начать?"
                     onClicked: shell.connectSource(root.first)
                 }
             }

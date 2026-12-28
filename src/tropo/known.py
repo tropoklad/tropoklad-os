@@ -215,7 +215,7 @@ def _missing():
         yield Problem(f"у пакета {pkg} пропали файлы", pkg, (("reinstall_package", {"package": pkg}),))
 
 
-def scan(goal: str = "") -> list[Problem]:
+def scan(goal: str = "", *, checkup=False) -> list[Problem]:
     only = _asked(goal)[2]
     if only == "место":
         return list(_storage())
@@ -223,7 +223,10 @@ def scan(goal: str = "") -> list[Problem]:
         units = [NM] if only == "сеть" else [u for u, (_, t) in SERVICES.items() if t == only]
         failed = [_failed(u) for u in units if sh("systemctl", "is-failed", u, errors=False).out.strip() == "failed"]
     else:
-        failed = [_failed(u) for u in health.failed_units() if actions.UNIT.fullmatch(u)]
+        units = health.failed_units()
+        failed = [_failed(u) for u in units if actions.UNIT.fullmatch(u)]
+        if checkup and units == ["systemd"]:
+            failed.append(Problem("Не удалось проверить службы"))
     found = list(_disabled(only))
     if only in (None, "сеть"):
         for network in _network():
@@ -478,6 +481,9 @@ def local(goal, *, full=False, crew=False, guide=True) -> tuple[Problem | None, 
     """Один путь для всех входов. Общий обход нужен лишь для незнакомой задачи агента."""
     if guide and (answer := help_text(goal)):
         return Problem(answer), []
+    if full and (request := re.fullmatch(r"переустанови (\S+)", _plain(goal))) and actions.PACKAGE.fullmatch(request[1]):
+        pkg = request[1]
+        return Problem(f"Переустановлю {pkg}", pkg, (("reinstall_package", {"package": pkg}),), confirm=True), []
     if full and (program := installation(goal)):
         return program, []
     found = []
@@ -562,7 +568,31 @@ def _plain(goal: str) -> str:
 
 
 def help_text(goal: str) -> str:
-    return GUIDE if HELP.fullmatch(_plain(goal)) else ""
+    text = _plain(goal)
+    if re.fullmatch(r"(?:пожалуйста,? )?(?:перезагрузи(?:ть)?|перезапусти компьютер|ребутни|reboot|systemctl reboot)"
+                    r"(?: компьютер| систему| пк| ноутбук| комп)?(?: сейчас)?(?:,? пожалуйста)?", text):
+        return "Сохрани работу и перезагрузи компьютер сам. В меню выбери «Перезагрузить» или набери systemctl reboot."
+    if re.fullmatch(r"проверь компьютер|(?:проверь,? )?"
+                    r"(?:(?:нужно|надо|стоит) ли (?:что-то|что-нибудь) (?:по)?чинить|вс[её](?: ли)? в порядке)", text):
+        issues, packages = [], []
+        advice = ""
+        for p in scan(checkup=True):
+            if not worth_saying(p):
+                continue
+            if p.steps and p.steps[0][0] == "reinstall_package":
+                packages.append(p.steps[0][1]["package"])
+            else:
+                issues.append(p.text if p.text.endswith((".", "?", "!")) else p.text + ".")
+        if packages:
+            names = ", ".join(packages[:5])
+            more = f" и ещё {len(packages) - 5}" if len(packages) > 5 else ""
+            issues.append(f"Пропали файлы {'пакета' if len(packages) == 1 else 'пакетов'} {names}{more}.")
+            advice = f' Чтобы восстановить {packages[0]}, набери tropo do "переустанови {packages[0]}"'
+        if issues:
+            return " ".join(issues) + " Ничего не менял." + advice
+        return ("Проверил службы и системный раздел. Упавших служб нет, места достаточно. "
+                "Звук, экран и устройства не проверял. Если что-то мешает, скажи что.")
+    return GUIDE if HELP.fullmatch(text) else ""
 
 
 def undoing(goal: str) -> bool:

@@ -10,6 +10,19 @@ from pathlib import Path
 WINDOW = Path(__file__).resolve().parents[2] / "src/desktop/window"
 
 
+class FirstRequest(unittest.TestCase):
+    def test_local_guide(self):
+        from src.tropo import known
+
+        card = (WINDOW / "welcome.qml").read_text().split('Title { text: "Что умеет Тропо" }')[1].split("Facts {")[0]
+        self.assertNotIn("visible:", card)
+        draft = "С чего начать?"
+        self.assertIn(f'"{draft}"', card)
+        main = (WINDOW / "main.qml").read_text()
+        self.assertIn(f'goal.text = "{draft}"', main)
+        self.assertEqual(known.help_text(draft), known.GUIDE)
+
+
 @unittest.skipUnless(shutil.which("qml6") and Path("/usr/lib/qt6/qml/org/kde/plasma/plasma5support").is_dir(),
                      "нужны QML и Plasma")
 class Welcome(unittest.TestCase):
@@ -131,6 +144,16 @@ class Welcome(unittest.TestCase):
             root.go(3);
             if (has(page, "Проверь, всё ли в порядке")) return Qt.quit();
         ''')
+
+    def test_local_draft(self):
+        self.show("welcome.qml", '''
+            root.updateKeys([]);
+            root.go(3);
+            if (!has(page, "С чего начать?") || !root.first.endsWith(" --guide")) return Qt.quit();
+        ''')
+        self.show("main.qml", '''
+            if (goal.text !== "С чего начать?" || talk.busy || root.wish) return Qt.quit();
+        ''', "--guide")
 
     def test_draft(self):
         self.show("main.qml", '''

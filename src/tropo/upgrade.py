@@ -392,14 +392,14 @@ def _dkms_attempts(scriptlet):
             pair = match.groups()
         elif match := _DKMS_EXIT.fullmatch(line):
             pair = match.groups()[:3]
-            errors[pair] = line
+            errors[pair] = 'не собрался'
         elif match := _DKMS_MISSING.fullmatch(line):
             kernel, module, version = match.groups()
             pair = (module, version, kernel)
-            errors[pair] = line
+            errors[pair] = 'нет заголовков' if 'kernel headers' in line else 'нет каталога модулей'
         elif match := _DKMS_DEPENDENCY.fullmatch(line):
             pair = match.groups()
-            errors[pair] = line
+            errors[pair] = 'нет зависимости'
         if pair and pair not in pairs:
             pairs.append(pair)
     return pairs, errors
@@ -420,9 +420,37 @@ def _dkms_problems(scriptlet, verify):
                          if (m := _DKMS_STATUS.fullmatch(_hook_line(line))) and m[4] == os.uname().machine}
         for pair in pairs:
             if pair not in installed and pair not in errors:
-                errors[pair] = ('dkms status: модуль не установлен для этого ядра' if status and status.ok
-                                else 'Не удалось проверить результат через dkms status')
+                errors[pair] = 'установка не подтвердилась'
     return errors
+
+
+def _dkms_message(module, kernel, reason):
+    text = f'Драйвер {module} не готов для ядра {kernel}: {reason}.'
+    if reason == 'нет заголовков':
+        with suppress(OSError, UnicodeError):
+            package = (MODULES / kernel / 'pkgbase').read_text().strip()
+            if package in ('linux', 'linux-lts', 'linux-zen', 'linux-hardened'):
+                return f'{text} Выполни sudo pacman -S {package}-headers.'
+        return f'{text} Сначала поставь заголовки для этого ядра. Проверь через dkms status.'
+    return f'{text} Чтобы отменить последнее изменение, выполни sudo tropo undo.'
+
+
+def _dkms_messages(scriptlet, problems):
+    # Исходные строки остаются в журнале pacman. Для прочих hook бывает только команда и код ошибки.
+    if problems:
+        return [_dkms_message(f'{m}/{v}', k, reason) for (m, v, k), reason in problems.items()]
+    text = '\n'.join(scriptlet)
+    reason = 'установка не подтвердилась'
+    if 'Could not find module source directory' in text:
+        reason = 'нет исходников'
+    elif 'Bad return status for module build' in text:
+        reason = 'не собрался'
+    pairs, _ = _dkms_attempts(scriptlet)
+    if pairs:
+        return [_dkms_message(f'{m}/{v}', k, reason) for m, v, k in pairs]
+    module = re.search(r'(?:dkms\s+install\s+(?:--[\w-]+\s+)*|/var/lib/dkms/)([\w.+-]+)[/ ]', text)
+    kernel = re.search(r'(?:\s-k\s+|\bkernel(?: version)?[: ]\s*)([0-9][\w.+-]*)', text, re.I)
+    return [_dkms_message(module[1] if module else '(имя неизвестно)', kernel[1] if kernel else '(версия неизвестна)', reason)]
 
 
 @dataclass(frozen=True)
@@ -445,60 +473,47 @@ def hook_failures(output, log='', *, verify_dkms=False):
                 or any(_DKMS_EXIT.fullmatch(_hook_line(line)) or _DKMS_MISSING.fullmatch(_hook_line(line))
                        or _DKMS_DEPENDENCY.fullmatch(_hook_line(line)) for line in output.splitlines())):
             return HookReport(False, 'Не удалось сверить шаги DKMS с журналом pacman. Не перезагружай компьютер: '
-                              'проверь dkms status или отмени изменение через tropo undo.', False)
+                              'проверь драйверы командой dkms status.', False)
         return HookReport(False, 'Не удалось сверить шаги настройки с журналом pacman. Проверь, всё ли работает.')
     if not failed:
         return HookReport(False)
-    steps, reasons, dkms_modules, dkms_kernels = [], [], [], []
-    boot, modules, dkms = False, False, False
+    steps, reasons, drivers = [], [], []
+    boot, modules = False, False
     for name, title, scriptlet, errors in failed:
         problems = _dkms_problems(scriptlet, verify_dkms) if name == _DKMS_INSTALL else {}
         if not errors and not problems:
             continue
-        for (module, version, kernel), reason in problems.items():
-            dkms_modules.append(f'{module}/{version}')
-            dkms_kernels.append(kernel)
-            reasons.append(f'{module}/{version}, {kernel}: {reason}'[:240])
         identity = f'{name} {title}'
-        steps.append(title or name)
         critical = bool(_BOOT_HOOK.search(identity))
-        is_dkms = bool(_DKMS_HOOK.search(identity))
         boot |= critical
-        dkms |= is_dkms
         modules |= bool(_MODULE_HOOK.search(identity))
-        if critical or is_dkms:
+        if _DKMS_HOOK.search(identity):
+            drivers.extend(_dkms_messages(scriptlet, problems))
+            continue
+        steps.append(title or name)
+        if critical:
             count = len(reasons)
             for line in scriptlet:
                 if re.search(r'\b(?:error|failed|not found|cannot)\b', line, re.I) and line[:240] not in reasons:
                     reasons.append(line[:240])
-                if (is_dkms and not problems and (match := re.search(
-                        r'(?:dkms\s+install\s+(?:--[\w-]+\s+)*|/var/lib/dkms/)([\w.+-]+)[/ ]', line))
-                        and match[1] not in dkms_modules):
-                    dkms_modules.append(match[1])
-                if (is_dkms and not problems and (match := re.search(r'(?:\s-k\s+|\bkernel(?: version)?[: ]\s*)([0-9][\w.+-]*)',
-                                                   line, re.I)) and match[1] not in dkms_kernels):
-                    dkms_kernels.append(match[1])
             if len(reasons) == count:
                 reasons.extend(errors[:1])
-    if not steps:
+    if not steps and not drivers:
         return HookReport(False)
-    details = 'Не завершились шаги настройки: ' + '; '.join(dict.fromkeys(steps)) + '.'
+    details = 'Не завершились шаги настройки: ' + '; '.join(dict.fromkeys(steps)) + '.' if steps else ''
     if reasons:
         details += ' Причина: ' + '; '.join(reasons[:3])
         if not details.endswith(('.', '!', '?')):
             details += '.'
+    if drivers:
+        details = ' '.join(dict.fromkeys(drivers)) + ' Не перезагружай компьютер.' + (' ' + details if details else '')
     if boot:
         return HookReport(True, 'Образ загрузки не собрался. ' + details
                           + ' Проверь указанный модуль или настройку загрузки вручную: Тропо сам не правит '
                           'загрузочные настройки. '
                           'Повтори обновление после исправления.', False)
-    if dkms:
-        names = ', '.join(dict.fromkeys(dkms_modules)) or 'не указан в выводе'
-        kernels = ', '.join(dict.fromkeys(dkms_kernels)) or 'не указано в выводе'
-        return HookReport(False, details + f' Не подтверждена установка модуля DKMS ({names}), ядро: {kernels}. '
-                          'Не перезагружай компьютер: '
-                          'может пропасть драйвер. Проверь совместимость модуля с ядром или отмени изменение через tropo undo.',
-                          False)
+    if drivers:
+        return HookReport(False, details, False)
     if modules:
         details += ' Перезагрузи компьютер, затем проверь, всё ли работает.'
     else:

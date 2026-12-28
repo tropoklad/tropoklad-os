@@ -100,6 +100,8 @@ Kirigami.ApplicationWindow {
         tune.checked = pantry.pending;
         if (Application.arguments[Application.arguments.length - 2] === "--first")
             goal.text = "Проверь, всё ли в порядке";
+        else if (Application.arguments[Application.arguments.length - 2] === "--guide")
+            goal.text = "С чего начать?";
         talk.join();
         const args = launchArguments;
         if (args[args.length - 3] === "--appstream") {
@@ -118,6 +120,8 @@ Kirigami.ApplicationWindow {
     minimumWidth: Math.min(Kirigami.Units.gridUnit * 22, Screen.width * 0.95)
     minimumHeight: Math.min(Kirigami.Units.gridUnit * 24, Screen.height * 0.85)
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.None
+
+    footer: Password { conversation: talk }
 
     Talk {
         id: talk
@@ -251,7 +255,8 @@ Kirigami.ApplicationWindow {
                         Layout.fillWidth: true
                         maximumLineCount: 2
                         elide: Text.ElideRight
-                        text: root.broken ? "Не смог узнать, как дела" : !root.ready ? "Смотрю…" : root.question !== "" ? "Жду твоего ответа" : root.busy ? "Работаю…"
+                        text: talk.password ? "Жду пароль" : root.broken ? "Не смог узнать, как дела"
+                            : !root.ready ? "Смотрю…" : root.question !== "" ? "Жду твоего ответа" : root.busy ? "Работаю…"
                             : root.sick ? "Сломалось: " + root.system.sick : "Всё работает"
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
@@ -546,7 +551,7 @@ Kirigami.ApplicationWindow {
                         }
                     }
                     QQC.Label {
-                        visible: root.busy && root.question === "" && !talk.selection
+                        visible: root.busy && !talk.password && root.question === "" && !talk.selection
                         text: "думаю…"
                         opacity: 0.6
                     }

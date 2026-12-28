@@ -68,7 +68,25 @@ def verify_signature(signed, sig_path, key_path, signer):
         raise FlashError("Подпись не подтверждена доверенным ключом") from exc
 
 
-def linux_disks():
+def skipped(path, name, size, reason):
+    title = f"{path} ({name})" if name else path
+    safe = "".join(c if c.isprintable() else "?" for c in title)
+    print(f"{safe}, {int(size) / 1e9:.1f} ГБ. {reason}.")
+
+
+def exclusion(removable, usb, system, readonly=False):
+    if system:
+        return "Диск занят системой, возьми другую флешку"
+    if not removable:
+        return "Нужен внешний съёмный диск, возьми другую флешку"
+    if not usb:
+        return "Диск подключён не по USB, подключи флешку по USB"
+    if readonly:
+        return "Диск только для чтения, сними защиту от записи"
+    return ""
+
+
+def linux_disks(explain=False):
     data = json.loads(run("lsblk", "--json", "--bytes", "--output",
                           "NAME,TYPE,SIZE,RM,TRAN,MODEL,SERIAL,MOUNTPOINTS,LABEL,FSTYPE,RO"))
     result = []
@@ -79,12 +97,18 @@ def linux_disks():
             yield from descendants(child)
 
     for item in data["blockdevices"]:
-        if (item.get("type") != "disk" or item.get("rm") not in (1, "1")
-                or (item.get("tran") or "").lower() != "usb" or item.get("ro") in (1, "1")):
+        if item.get("type") != "disk":
+            continue
+        removable = item.get("rm") in (1, "1")
+        usb = (item.get("tran") or "").lower() == "usb"
+        if not (usb or removable):
             continue
         nodes = list(descendants(item))
         mounts = [m for node in nodes for m in node.get("mountpoints") or [] if m]
-        if any(m in {"/", "/boot", "/boot/efi", "/efi", "/usr", "/var", "/home", "[SWAP]"} for m in mounts):
+        system = any(m in {"/", "/boot", "/boot/efi", "/efi", "/usr", "/var", "/home", "[SWAP]"} for m in mounts)
+        if reason := exclusion(removable, usb, system, item.get("ro") in (1, "1")):
+            if explain:
+                skipped("/dev/" + item["name"], item.get("model"), item["size"], reason)
             continue
         content = [v for node in nodes for v in (node.get("label"), node.get("fstype")) if v]
         result.append({"path": "/dev/" + item["name"], "name": (item.get("model") or item["name"]).strip(),
@@ -94,7 +118,7 @@ def linux_disks():
     return result
 
 
-def mac_disks():
+def mac_disks(explain=False):
     info = plistlib.loads(subprocess.run(["diskutil", "list", "-plist"], check=True,
                                          capture_output=True).stdout)
     result = []
@@ -120,9 +144,14 @@ def mac_disks():
                 check=True, capture_output=True).stdout)
         except (OSError, subprocess.CalledProcessError):
             continue
-        if (any(d == ident or d.startswith(ident + "s") for d in protected)
-                or details.get("Internal") is not False or details.get("RemovableMedia") is not True
-                or str(details.get("BusProtocol", "")).upper() != "USB"):
+        removable = details.get("RemovableMedia") is True
+        usb = str(details.get("BusProtocol", "")).upper() == "USB"
+        if not (usb or removable):
+            continue
+        system = any(d == ident or d.startswith(ident + "s") for d in protected)
+        if reason := exclusion(removable and details.get("Internal") is False, usb, system):
+            if explain:
+                skipped("/dev/" + ident, details.get("MediaName"), details.get("TotalSize", 0), reason)
             continue
         parts = entry.get("Partitions", [])
         labels = [part.get("VolumeName", "") for part in parts if part.get("VolumeName")]
@@ -133,11 +162,11 @@ def mac_disks():
     return result
 
 
-def disks():
+def disks(explain=False):
     if sys.platform == "darwin":
-        return mac_disks()
+        return mac_disks(explain)
     if sys.platform.startswith("linux"):
-        return linux_disks()
+        return linux_disks(explain)
     raise FlashError("Поддерживаются только Linux и macOS")
 
 
@@ -261,11 +290,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.action == "list":
-            found = disks()
-            if not found:
-                print("Съёмных USB дисков не найдено.")
+            found = disks(explain=True)
             for disk in found:
+                if not disk["serial"]:
+                    skipped(disk["path"], disk["name"], disk["size"], "Нет серийного номера, возьми другую флешку")
+                    continue
                 print(f"{disk['path']} | {disk['name']} | {disk['size']} байт | {disk['content']}")
+            if not any(d["serial"] for d in found):
+                print("Подходящих флешек нет. Подключи съёмную флешку по USB.")
         elif args.action == "check":
             verify(args.image, args.checksum, args.signature, args.allowed_signers, args.signer)
             print("Подпись и SHA-256 совпали." if args.signer else f"SHA-256 совпал. {UNSIGNED}")

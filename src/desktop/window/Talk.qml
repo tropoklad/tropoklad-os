@@ -9,6 +9,7 @@ Item {
     readonly property string folder: Application.arguments[Application.arguments.length - 1]    // личная папка для разговора
     property bool busy: false
     property bool joining: false
+    property string password: ""
     property string previewSource: ""
     property string request: ""
     property string digest: ""
@@ -153,6 +154,11 @@ Item {
         shell.connectSource(helper + " answer " + (yes ? "да" : "нет"));
     }
 
+    function cancelPassword() {
+        if (password)
+            send(helper + " cancel " + password, "", "");
+    }
+
     // Окно открыли, а прошлый разговор ещё идёт: подхватываем.
     function join() {
         if (busy || joining)
@@ -167,6 +173,7 @@ Item {
         deadline.stop();
         previewSource = request = digest = "";
         poll.stop();
+        password = "";
         busy = false;
         question = "";
         selection = null;
@@ -180,7 +187,7 @@ Item {
             return;
         previous = out;
         const said = [], asks = [], plain = [];
-        let done = false, fail = 0, end = "";
+        let done = false, fail = 0, end = "", auth = "";
         for (const line of out.split("\n").filter(Boolean)) {
             let e;
             try {
@@ -193,6 +200,8 @@ Item {
                 plain.push(line);
                 continue;
             }
+            if (e.running && typeof e.password === "string" && /^[0-9]+-[0-9]+$/.test(e.password))
+                auth = e.password;
             if (e.crew !== undefined)
                 crewRows(e.crew);
             if (e.say !== undefined) {
@@ -216,6 +225,7 @@ Item {
             if (e.report !== undefined)
                 talk.reportPath = e.report;
         }
+        password = done ? "" : auth;
         if (JSON.stringify(said) !== JSON.stringify(live))
             live = said;
         const pending = !done && asks.length > asked ? asks[asks.length - 1] : "";

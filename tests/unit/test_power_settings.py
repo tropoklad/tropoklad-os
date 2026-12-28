@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from tropo import session
-from tropo.base import Done, Refused
+from tropo.base import Done, Refused, TropoError
 
 
 def row(what="handle-lid-switch:handle-power-key", uid=1000, pid=123, mode="block"):
@@ -26,15 +26,15 @@ class PowerSession(unittest.TestCase):
         self.enterContext(patch.object(session.pwd, "getpwuid", return_value=Mock(pw_name="alice")))
 
     def test_only_exact_low_level_token(self):
-        self.sh.return_value = Done(0, json.dumps([row("sleep:handle-lid-switch-other"), row("shutdown:idle")]))
+        self.sh.side_effect = [Done(0, json.dumps([row("sleep:handle-lid-switch-other"), row("shutdown:idle")])), Done(0, "[]")]
         self.assertIsNone(session.power_owner("lid"))
-        self.sh.assert_called_once_with("systemd-inhibit", "--list", "--json=short", "--no-pager",
-                                        timeout=10, errors=False, max_bytes=session.DIAGNOSTIC_LIMIT)
+        self.sh.assert_any_call("systemd-inhibit", "--list", "--json=short", "--no-pager",
+                                timeout=10, errors=False, max_bytes=session.DIAGNOSTIC_LIMIT)
 
     def test_empty_json_and_empty_confirmed_list(self):
         self.sh.return_value = Done(0, "[]")
         self.assertIsNone(session.power_owner("power"))
-        self.sh.side_effect = [Done(0, ""), Done(0, '{"type":"a(ssssuu)","data":[[]]}')]
+        self.sh.side_effect = [Done(0, ""), Done(0, '{"type":"a(ssssuu)","data":[[]]}'), Done(0, "[]")]
         self.assertIsNone(session.power_owner("power"))
 
     def test_no_answer_not_no_holder(self):
@@ -48,12 +48,49 @@ class PowerSession(unittest.TestCase):
     def test_powerdevil_pid_and_active_session(self):
         sessions = [{"uid": 1000, "user": "alice", "session": "4", "seat": "seat0"}]
         props = "Active=yes\nRemote=no\nType=wayland\nUser=1000\nClass=user\nSeat=seat0"
-        self.sh.side_effect = [Done(0, json.dumps([row()])), Done(0, json.dumps(sessions)), Done(0, props),
-                               Done(0, "u 123"), Done(0, 's "Battery"')]
+        replies = iter([Done(0, json.dumps([row()])), Done(0, json.dumps(sessions)),
+                        Done(0, "u 123"), Done(0, 's "Battery"')])
+
+        def reply(*args, **kwargs):
+            if args[:2] == ("loginctl", "show-session"):
+                fields = args[3:]
+                return Done(0, props if fields == ("-p", "Active", "-p", "Remote", "-p", "Type",
+                                                   "-p", "User", "-p", "Class", "-p", "Seat") else "")
+            return next(replies)
+
+        self.sh.side_effect = reply
         self.assertEqual(session.power_owner("lid"), session.PowerOwner("alice", 1000, 123, "4"))
         for call in self.sh.call_args_list[-2:]:
             self.assertEqual(call.kwargs["env"], {"TROPO_PERSON": "alice"})
             self.assertEqual(call.args[0], str(session.LIB / "as-person"))
+
+    def test_missing_powerdevil_in_live_plasma_is_not_logind(self):
+        sessions = [{"uid": 1000, "user": "alice", "session": "4", "seat": "seat0"}]
+        self.sh.side_effect = [Done(0, "[]"), Done(0, json.dumps(sessions)),
+                               Done(0, "Type=wayland\nClass=user\nDesktop=KDE")]
+        with self.assertRaisesRegex(Refused, "Plasma"):
+            session.power_owner("lid")
+
+    def test_console_without_plasma_allows_logind(self):
+        sessions = [{"uid": 1000, "user": "alice", "session": "4", "seat": "seat0"}]
+        self.sh.side_effect = [Done(0, "[]"), Done(0, json.dumps(sessions)), Done(0, "Type=tty\nClass=user")]
+        self.assertIsNone(session.power_owner("lid"))
+        self.assertEqual(self.sh.call_args.args, ("loginctl", "show-session", "4", "-p", "Type", "-p", "Class", "-p", "Desktop"))
+
+    def test_unknown_graphical_session_or_no_session_response_refuses(self):
+        sessions = [{"uid": 1000, "user": "alice", "session": "4", "seat": "seat0"}]
+        for reply in (Done(0, "Type=wayland\nClass=user"), Done(0, ""), Done(1, "")):
+            with self.subTest(reply=reply):
+                self.sh.side_effect = [Done(0, "[]"), Done(0, json.dumps(sessions)), reply]
+                with self.assertRaises(Refused):
+                    session.power_owner("lid")
+
+    def test_empty_loginctl_table_only_if_confirmed_by_bus(self):
+        self.sh.side_effect = [Done(0, "[]"), Done(0, ""), Done(0, '{"type":"a(susso)","data":[[]]}')]
+        self.assertIsNone(session.power_owner("lid"))
+        self.sh.side_effect = [Done(0, "[]"), Done(0, ""), Done(1, "")]
+        with self.assertRaises(Refused):
+            session.power_owner("lid")
 
     def test_foreign_holder_ambiguity_and_wrong_uid(self):
         for rows in ([row(pid=124)], [row(), row(pid=124)], [row(uid=1001)], [row(mode="delay")]):
@@ -136,6 +173,9 @@ class PowerLook(unittest.TestCase):
         self.db["Battery", "LidAction"] = "8"
         note = self.look.restore(1)
         self.assertIn("ручной выбор сохранён", note)
+        self.assertIn("Питание, вкладка «От батареи», действие при закрытии крышки", note)
+        self.assertFalse(note.endswith("."))
+        self.assertNotIn("Battery/LidAction", note)
         self.assertEqual(self.db, {("AC", "LidAction"): "1", ("LowBattery", "LidAction"): "2",
                                    ("Battery", "LidAction"): "8"})
         self.assertEqual(self.refresh.call_count, 2)
@@ -187,13 +227,42 @@ class PowerLook(unittest.TestCase):
             self.look.power_apply(1, self.owner, "lid", "sleep")
         self.assertEqual(self.db, before)
 
+    def test_undo_partial_failure_and_refresh_can_retry_without_overwriting_returned_key(self):
+        self.look.power_apply(1, self.owner, "lid", "ignore")
+        self.failure = ("Battery", "LidAction", None)
+        with self.assertRaisesRegex(TropoError, "не удалось вернуть настройку"):
+            self.look.restore(1)
+        self.assertEqual(self.db["LowBattery", "LidAction"], "2")
+        # Значение уже восстановилось, затем человек выбрал прежнее наше значение заново.
+        self.db["LowBattery", "LidAction"] = "0"
+        self.failure = None
+        self.refresh.side_effect = Refused("PowerDevil не ответил.")
+        with self.assertRaisesRegex(TropoError, "PowerDevil не ответил"):
+            self.look.restore(1)
+        self.assertEqual(self.db, {("AC", "LidAction"): "1", ("LowBattery", "LidAction"): "0"})
+        self.assertTrue(self.look._power_load(1)[0]["restore_pending"])
+        self.refresh.side_effect = None
+        self.writes.clear()
+        self.look.restore(1)
+        self.assertFalse(self.look._power_load(1)[0]["restore_pending"])
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.refresh.call_count, 3)
+
+    def test_undo_requires_readback(self):
+        self.look.power_apply(1, self.owner, "lid", "ignore")
+        with patch.object(self.look, "power_write", return_value=None), self.assertRaisesRegex(TropoError, "Не подтвердилось"):
+            self.look.restore(1)
+        self.assertTrue(self.look._power_load(1)[0]["entries"][-1]["armed"])
+        self.look.restore(1)
+        self.assertEqual(self.db, {("AC", "LidAction"): "1", ("LowBattery", "LidAction"): "2"})
+
     def test_undo_wrong_person_refused(self):
         self.look.power_apply(1, self.owner, "lid", "ignore")
         self.get_owner.return_value = session.PowerOwner("bob", 1001, 456, "8")
         self.writes.clear()
         # The path is not even queried for a foreign user.
-        note = self.look.restore(1)
-        self.assertIn("другому сеансу", note)
+        with self.assertRaisesRegex(TropoError, "другому сеансу"):
+            self.look.restore(1)
         self.assertEqual(self.writes, [])
 
 
@@ -300,7 +369,52 @@ class PowerEngine(unittest.TestCase):
         self.enterContext(patch.object(health, "probe", return_value=health.Health(free_gb=3)))
         self.enterContext(patch.object(actions, "download"))
         self.owner = session.PowerOwner("alice", 1000, 123, "4")
-        self.enterContext(patch.object(session, "power_owner", return_value=self.owner))
+        self.get_owner = self.enterContext(patch.object(session, "power_owner", return_value=self.owner))
+
+    def _interrupted_power(self, status):
+        cid = self.journal.add("человек", "крышка", "", [("power_behavior", {"event": "lid", "behavior": "ignore"})],
+                               10, status)
+        self.journal.finish(cid, status, 11)
+        path = self.root / "powerdevilrc"
+        entries = [{"profile": p, "before": "32" if p == "AC" else None, "after": "0", "armed": p == "AC"}
+                   for p in self.look.POWER_PROFILES]
+        self.look._power_save(cid, [{"event": "lid", "person": "alice", "uid": 1000,
+                                     "path": str(path), "entries": entries}])
+        self.db = {"AC": "0"}
+        self.enterContext(patch.object(self.look, "_power_path", return_value=path))
+        self.enterContext(patch.object(self.look, "power_read", side_effect=lambda o, p, profile, k: self.db.get(profile)))
+        self.enterContext(patch.object(self.look, "power_write",
+                                       side_effect=lambda o, p, profile, k, v: self.db.update({profile: v})))
+        self.enterContext(patch.object(session, "power_refresh"))
+        self.revert = self.enterContext(patch.object(self.engine, "_revert", return_value="Вернул файлы как были."))
+        self.enterContext(patch.object(session, "booted", return_value=0))
+        return cid
+
+    def test_cut_between_profiles_waits_for_powerdevil_then_recovers(self):
+        cid = self._interrupted_power("started")
+        self.get_owner.return_value = None
+        with patch.object(self.engine.upgrade, "idle"), self.assertRaisesRegex(TropoError, "PowerDevil"):
+            self.engine.recover_boot()
+        self.assertEqual(self.journal.get(cid)["status"], "started")
+        self.assertEqual(self.db, {"AC": "0"})
+        self.get_owner.return_value = self.owner
+        self.assertFalse(self.engine.recover(cid))
+        self.assertEqual(self.journal.get(cid)["status"], "reverted")
+        self.assertEqual(self.db, {"AC": "32"})
+        self.assertEqual(self.revert.call_count, 1)
+
+    def test_manual_undo_with_stopped_powerdevil_can_retry(self):
+        cid = self._interrupted_power("done")
+        self.get_owner.return_value = None
+        with self.assertRaisesRegex(TropoError, "PowerDevil"):
+            self.engine.undo(cid)
+        self.assertEqual(self.journal.get(cid)["status"], "done")
+        self.assertEqual(self.db, {"AC": "0"})
+        self.get_owner.return_value = self.owner
+        self.engine.undo(cid)
+        self.assertEqual(self.journal.get(cid)["status"], "undone")
+        self.assertEqual(self.db, {"AC": "32"})
+        self.assertEqual(self.revert.call_count, 1)
 
     def test_engine_passes_transaction_id_saved_only_and_text(self):
         captured = []

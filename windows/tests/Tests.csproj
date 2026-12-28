@@ -10,6 +10,7 @@
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Security" />
     <EmbeddedResource Include="../../set/models.toml" LogicalName="models.toml" />
+    <Compile Remove="ekzamen/**/*.cs" />
     <Compile Include="../app/INode.cs;../app/Link.cs;../app/Brain.cs;../app/Node.cs;../app/Settings.cs;../app/Sharing.cs" LinkBase="app" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

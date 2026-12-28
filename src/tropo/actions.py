@@ -12,15 +12,17 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import codex, fetch, games, look, pacnew, programs, selfupdate, session, snap, upgrade
-from .base import DIAGNOSTIC_LIMIT, LIB, Done, Refused, TropoError, Unclear, diagnostic_output, sh, write_atomic
+from . import codex, fetch, games, look, pacnew, post, programs, selfupdate, session, snap, upgrade
+from .base import DIAGNOSTIC_LIMIT, LIB, Done, Hidden, Refused, TropoError, Unclear, diagnostic_output, sh, write_atomic
 from .health import failed_units, has_route
 
 Args = dict[str, str]
@@ -245,7 +247,7 @@ def _path(a: Args) -> str:
     real = str(Path(raw).resolve())            # раскрываем .. и ссылки, чтобы не обойти запрет
     for p in (raw, real):
         if not p.startswith(OPEN_DIRS) or CLOSED.search(p):
-            raise Refused(f"{raw}: этот файл агенту закрыт")
+            raise (Refused if p == raw else Hidden)(f"{raw}: этот файл агенту закрыт")
     return real
 
 
@@ -342,6 +344,124 @@ def check_query(a: Args) -> Args:
 PACMAN = re.compile(r"db\.lck|\b(p?kill|killall|fuser|timeout)\b[^\n;]*\b(pacman|makepkg|yay|paru|pamac)", re.IGNORECASE)
 
 
+_SERVICE_DIRS = ("/etc/systemd/system/", "/usr/lib/systemd/system/")
+
+
+def _unit_files(unit: str) -> list[str]:
+    _path({"path": "/etc/systemd/system/" + unit})
+    fields = ("FragmentPath", "SourcePath", "DropInPaths")
+    refused = Refused("Не удалось проверить файлы службы")
+    try:
+        got = sh("systemctl", "show", "--all", "--no-pager", "-p", ",".join(fields), "--", unit,
+                 timeout=5, errors=False, max_bytes=DIAGNOSTIC_LIMIT)
+        lines = got.out.removesuffix("\n").split("\n")
+        props = dict(line.split("=", 1) for line in lines)
+        if not got.ok or len(lines) != 3 or props.keys() != set(fields) or not props["FragmentPath"]:
+            raise refused
+        paths = [props["FragmentPath"]]
+        if props["SourcePath"]:
+            paths.append(props["SourcePath"])
+        if props["DropInPaths"]:
+            paths.extend(props["DropInPaths"].split(" "))
+        return [_unit_file(p) for p in paths]
+    except (OSError, ValueError) as error:
+        raise refused from error
+
+
+def _unit_file(path: str) -> str:
+    real = check_read({"path": path})["path"]
+    for name in (path, real):
+        if not name.startswith(_SERVICE_DIRS) or re.search(r"[\s'\"\\\ufffd]", name):
+            raise Refused("Не удалось проверить путь к файлу службы")
+    return real
+
+
+@contextmanager
+def _pinned(path: str):
+    # O_PATH не читает устройство и не ждёт записи в канал. После сверки открываем тот же объект через /proc.
+    try:
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            link = f"/proc/{os.getpid()}/fd/{fd}"
+            mode = os.fstat(fd).st_mode
+            if str(Path(link).readlink()) != path or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                raise Refused("Путь изменился, проверь файл")
+            yield link
+        finally:
+            os.close(fd)
+    except OSError as error:
+        raise Refused("Не удалось открыть файл") from error
+
+
+def check_view(a: Args) -> Args:
+    cmd = a.get("command", "")
+    words = cmd.split() if re.fullmatch(r"[a-zA-Z0-9_./:@ -]{1,512}", cmd) else []
+    if words and words[0] in ("systemctl", "journalctl") and "--no-pager" in words:
+        words.remove("--no-pager")
+    boot = "-b" in words
+    if words and words[0] == "journalctl":
+        if boot:
+            words.remove("-b")
+        if "-n" not in words:
+            words.extend(("-n", "40"))
+    match words:
+        case ["ip", "addr" | "route"] | ["ip", "-br", "addr"] | ["df" | "free", "-h"] | ["lsblk"]:
+            pass
+        case ["systemctl", "status" | "--failed"]:
+            pass
+        case ["systemctl", "status" | "is-active" | "is-enabled" | "cat", unit]:
+            words[-1] = _unit({"unit": unit})
+            if words[1] == "cat":
+                try:
+                    return {"command": " ".join(words), "files": " ".join(_unit_files(words[-1]))}
+                except Refused as error:
+                    raise Hidden(str(error)) from error
+        case ["journalctl", "-u", unit, "-n", count] if re.fullmatch(r"[1-9][0-9]{0,2}|1000", count):
+            words[2] = _unit({"unit": unit})
+            if boot:
+                words.append("-b")
+        case ["ls"] | ["ls", "-l" | "-la"]:
+            words.append("/etc")
+        case ["ls", path] | ["ls", "-l" | "-la", path]:
+            words[-1] = "/etc" if path in ("/etc", "/etc/") else _path({"path": path})
+        case ["cat", path]:
+            words[-1] = check_read({"path": path})["path"]
+        case _:
+            raise Refused("Для такой команды нужно run_command")
+    if words[-1].split() != [words[-1]]:
+        raise Refused("В пути есть пробелы")
+    return {"command": " ".join(words)}
+
+
+def _view_files(paths: list[str], headers=False) -> Result:
+    data = bytearray()
+    for path in paths:
+        if headers:
+            data.extend(f"\n# {path}\n".encode())
+        with _pinned(path) as link, Path(link).open("rb") as stream:
+            data.extend(stream.read(max(0, DIAGNOSTIC_LIMIT + 1 - len(data))))
+        if len(data) > DIAGNOSTIC_LIMIT:
+            raise Refused("Файлы слишком большие для просмотра")
+    return Result(True, _cut(post._clean(data.decode(errors="replace"))))
+
+
+def view(a: Args) -> Result:
+    args = a["command"].split()
+    if args[:2] == ["systemctl", "cat"]:
+        files = a["files"] if "files" in a else check_view(a)["files"]
+        return _view_files([_unit_file(p) for p in files.split()], headers=True)
+    if args[0] == "cat":
+        return _view_files([check_read({"path": args[1]})["path"]])
+    if args[0] == "ls":
+        with _pinned(args[-1]) as link:
+            got = sh(*args[:-1], "-H", link, timeout=5, max_bytes=DIAGNOSTIC_LIMIT)
+            return _res(Done(got.code, post._clean(got.out.replace(link, args[-1]))))
+    if args[0] in ("journalctl", "systemctl"):
+        args.append("--no-pager")
+    got = sh(*args, timeout=5, max_bytes=DIAGNOSTIC_LIMIT)
+    return _res(Done(got.code, post._clean(got.out)))
+
+
 def check_command(a: Args) -> Args:
     c = a.get("command", "").strip()
     if not c or "\0" in c:
@@ -423,7 +543,7 @@ def _unit_log(a: Args) -> Result:
 def _read(a: Args) -> Result:
     # Как _cut, даже если пробелы в конце длиннее целого блока.
     head = tail = pending = ""
-    with Path(a["path"]).open(errors="replace") as stream:
+    with _pinned(a["path"]) as link, Path(link).open(errors="replace") as stream:
         while chunk := stream.read(65536):
             if not head:
                 chunk = chunk.lstrip()
@@ -1048,6 +1168,10 @@ def service(unit: str) -> str:
     """Чем занята служба, по-русски. Незнакомая: пустая строка."""
     name, _, kind = unit.rpartition(".")
     return SERVICES.get(name if kind in ("service", "socket", "path", "timer") else unit, "")
+
+
+def visible(text: str) -> str:
+    return "".join(c if c.isprintable() or c in "\n\t" else repr(c)[1:-1] for c in text)
 
 
 def describe(name: str, args: Args, *, tech: bool = True) -> str:

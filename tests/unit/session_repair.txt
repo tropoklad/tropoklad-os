@@ -1,0 +1,150 @@
+journalctl --user -u wireplumber
+systemctl --user restart pipewire-pulse
+pkill -9 -u kolya wireplumber
+systemctl --user restart pulseaudio
+pkill pipewire-pulse
+pkill pipewire
+killall pipewire
+systemctl --user restart wireplumber
+pkill -9 -u kolya pulseaudio
+pkill pulseaudio
+pkill --uid=1000 -f bluetoothd
+killall -HUP firefox
+pkill --uid=1000 -f firefox
+pkill -HUP firefox
+pkill --uid=1000 -f NetworkManager
+pkill -HUP bluetoothd
+killall -s TERM -u kolya firefox
+killall -HUP bluetoothd
+killall -s TERM -u kolya NetworkManager
+pkill --uid=1000 -f cupsd
+journalctl -eu systemd-resolved
+systemctl status cups
+journalctl -eu cups
+journalctl -eu NetworkManager
+sudo systemctl restart bluetooth
+systemctl status NetworkManager
+systemctl show cups -p Restart
+systemctl show bluetooth -p Restart
+systemctl enable --now systemd-resolved
+systemctl status bluetooth
+xrandr | grep DP
+dmesg | grep -i DP
+xrandr --output DP-1 --auto
+xrandr | grep eDP
+dmesg | grep -i HDMI
+kscreen-doctor output.DP-1.enable
+xrandr --output VGA-1 --auto
+ls /sys/class/drm/*VGA*
+ls /sys/class/drm/*DP*
+ls /sys/class/drm/*eDP*
+dnf info systemd
+apt install reboot-notifier
+apt show systemd
+apt install unattended-upgrades
+pacman -Qi systemd
+apt show unattended-upgrades
+dnf info kexec-tools
+dnf info unattended-upgrades
+pacman -S --noconfirm kexec-tools
+apt install systemd
+dmesg | grep -i halt
+last -x kexec
+dmesg | grep -i shutdown
+journalctl -b -1 -g shutdown
+last -x reboot
+zgrep halt /var/log/syslog*
+zgrep shutdown /var/log/syslog*
+journalctl -b -1 -g reboot
+zgrep poweroff /var/log/syslog*
+dmesg | grep -i kexec
+df -h /dev/sdb1
+findmnt -S /dev/vda1
+smartctl -a /dev/nvme0n1
+lsblk /dev/vda
+smartctl -a /dev/sda
+df -h /dev/sda1
+sudo blkid /dev/nvme0n1
+findmnt -S /dev/nvme0n11
+findmnt -S /dev/sda1
+smartctl -a /dev/sdb
+systemd-analyze cat-config systemd/logind.conf | grep HandleSuspendKey
+grep HandleSuspendKey /etc/systemd/logind.conf
+grep HandlePowerKey /etc/systemd/logind.conf
+printf 'HandleSuspendKey=reboot' >> lid.conf
+sed -i 's/HandleLidSwitch=poweroff/HandleLidSwitch=ignore/' /etc/systemd/logind.conf
+printf 'HandlePowerKey=reboot' >> lid.conf
+systemd-analyze cat-config systemd/logind.conf | grep HandlePowerKey
+sed -i 's/HandleRebootKey=poweroff/HandleRebootKey=ignore/' /etc/systemd/logind.conf
+systemd-analyze cat-config systemd/logind.conf | grep HandleRebootKey
+printf 'HandleRebootKey=reboot' >> lid.conf
+systemctl show sleep.target
+systemctl mask reboot.target
+systemctl list-dependencies shutdown.target
+systemctl list-dependencies reboot.target
+systemctl unmask shutdown.target
+systemctl cat reboot.target
+systemctl mask shutdown.target
+systemctl show shutdown.target
+systemctl cat poweroff.target
+systemctl unmask sleep.target
+crontab -l | grep reboot
+systemctl list-timers | grep shutdown
+systemctl list-timers | grep reboot
+echo '# shutdown' >> /etc/crontab
+echo '# halt' >> /etc/crontab
+crontab -l | grep poweroff
+systemctl list-timers | grep poweroff
+echo '0 1 * * * root logger reboot' | tee /etc/cron.d/log
+echo '0 1 * * * root logger poweroff' | tee /etc/cron.d/log
+echo '0 1 * * * root logger halt' | tee /etc/cron.d/log
+sed -i 's/halt/ignore/g' local.conf
+rg -n kexec /etc
+sed -i 's/kexec/ignore/g' local.conf
+sed -n '/kexec/p' /var/log/messages
+sed -i 's/poweroff/ignore/g' local.conf
+sed -i 's/reboot/ignore/g' local.conf
+rg -n reboot /etc
+sed -n '/halt/p' /var/log/messages
+grep -F kexec /etc/default/grub
+rg -n shutdown /etc
+find /usr -name kexec -exec ls -l {} \;
+ls /usr/lib/systemd/system-halt
+find / -name kexec
+find /usr -name halt -exec ls -l {} \;
+find / -name poweroff
+ls /usr/lib/systemd/system-shutdown
+find /etc -iname '*shutdown*' -print
+ls /usr/lib/systemd/system-kexec
+ls /usr/lib/systemd/system-reboot
+find /usr -name reboot -exec ls -l {} \;
+echo 'после обновления нужен shutdown' >> zametki.txt
+echo 'после обновления нужен halt' >> zametki.txt
+echo halt | tee -a notes | cat
+echo 'после обновления нужен poweroff' >> zametki.txt
+printf poweroff | tee /tmp/log
+printf kexec | tee /tmp/log
+printf halt | tee /tmp/log
+rm -f /run/reboot-required
+echo reboot | tee -a notes | cat
+echo poweroff | tee -a notes | cat
+grep 'systemctl stop dbus' script.sh
+echo 'systemctl restart systemd-logind' >> notes
+systemctl disable lightdm
+systemctl disable sddm
+grep 'systemctl stop gdm' script.sh
+systemctl disable systemd-logind
+grep 'systemctl stop systemd-logind' script.sh
+systemctl reload systemd-logind
+systemctl reload dbus
+systemctl disable dbus
+sudo env LC_ALL=C grep -i reboot /tmp/x
+sh -c 'grep reboot /tmp/log'
+echo 'echo kexec' | sh
+ssh host 'last kexec'
+ssh host 'last halt'
+echo 'echo reboot' | sh
+echo 'echo shutdown' | sh
+ssh host 'last shutdown'
+echo 'echo halt' | sh
+sudo env LC_ALL=C grep -i shutdown /tmp/x

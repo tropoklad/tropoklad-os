@@ -129,6 +129,64 @@ class Helper(unittest.TestCase):
         self.assertEqual(args, "do --preview")
         self.assertEqual(json.loads(payload), "тайная просьба")
 
+    def window(self, *args):
+        return subprocess.check_output([self.helper, *args], text=True, timeout=3)
+
+    def until(self, word):
+        for _ in range(100):
+            out = self.window('read')
+            if word in out:
+                return out
+            time.sleep(0.02)
+        self.fail(out)
+
+    def test_password_only_before_reply(self):
+        home = self.helper.parent
+        self.enterContext(patch.dict(os.environ, PATH=f"{home}:{os.environ['PATH']}"))
+        self.helper.chmod(0o700)
+        pkexec = home / 'pkexec'
+        pkexec.write_text("""#!/bin/bash
+read -rt 5 || exit 127
+[[ $REPLY == exec ]] && exec "$@"
+echo '{"say":"Работаю"}'
+read -rt 5 || exit 127
+""")
+        pkexec.chmod(0o700)
+        self.window('start', 'do')
+        token = json.loads(self.until('password'))['password']
+        self.assertIn(token, self.window('read', 'join'))
+        self.window('cancel', token)
+        self.assertIn('"fail": 126', self.until('"over"'))
+        self.window('start', 'do')
+        current = json.loads(self.until('password'))['password']
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.window('cancel', token)
+        self.window('answer', 'да')
+        self.assertNotIn('password', self.until('Работаю'))
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.window('cancel', current)
+        self.window('answer', 'да')
+        self.assertNotIn('fail', self.until('"over"'))
+        # После exec даже молчаливую команду уже нельзя отменить кнопкой пароля.
+        ready = home / 'ready'
+        self.program.write_text('#!/bin/bash\ntouch "$XDG_RUNTIME_DIR/ready"\nread -rt 5\n')
+        self.program.chmod(0o700)
+        for mode in ('start', 'plain'):
+            self.window(mode, 'report')
+            if mode == 'start':
+                token = json.loads(self.until('password'))['password']
+                self.window('answer', 'exec')
+            for _ in range(100):
+                if ready.exists():
+                    break
+                time.sleep(0.02)
+            ready.unlink()
+            self.assertEqual(json.loads(self.window('read')), {'running': True})
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.window('cancel', token)
+            self.window('answer', 'да')
+            self.assertNotIn('fail', self.until('"over"'))
+
     def test_cancel_password(self):
         home = self.helper.parent
         pkexec = home / "pkexec"

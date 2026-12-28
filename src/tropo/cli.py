@@ -501,15 +501,18 @@ def cmd_undo(a: argparse.Namespace) -> None:
 def cmd_yes(a: argparse.Namespace) -> None:
     root()
     proposed = json.loads(journal.get(a.id)["steps"])
+    preview = [actions.visible(f"{a['path']}\n\n{a['content']}") for n, a in proposed if n == "write_config"]
     if any(n == "update_system" for n, _ in proposed):
-        screen = lines_screen(True) if a.lines else agent.Screen(ask=yes)
         try:
             plan, _, _ = games.prepare(actions.steam_plan(proposed))
         except (OSError, ValueError) as error:
             raise TropoError(str(error)) from error
         if plan is None:
             raise TropoError("Steam уже установлен.")
-        if not screen.ask(f"{plan.describe()}\n{upgrade.news(plan.since)}\nВыполнить предложение {a.id}?"):
+        preview.append(f"{plan.describe()}\n{upgrade.news(plan.since)}")
+    if preview:
+        screen = lines_screen(True) if a.lines else agent.Screen(ask=yes)
+        if not screen.ask("\n".join([*preview, f"Выполнить предложение {a.id}?"])):
             return _crew_reply(a, "Ничего не менял.")
     done = engine.accept(a.id)
     crew.approved(a.id)

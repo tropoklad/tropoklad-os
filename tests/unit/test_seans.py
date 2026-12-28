@@ -221,6 +221,7 @@ class Seans(test_tropo.Base):
     def test_yes_tells_when_it_works(self):
         self.patch(cli, "root", mock.Mock())
         reply = self.patch(cli, "_crew_reply", mock.Mock())
+        self.patch(cli, "lines_screen", lambda _: mock.Mock(ask=lambda text: "HandleLidSwitch=ignore" in text))
         cid = engine.offer(self.steps("write_config", "plasmalogin.service"), "", "", "агент")
         cli.cmd_yes(mock.Mock(id=cid, lines=True))
         self.assertIn(LATER, reply.call_args.args[1])
