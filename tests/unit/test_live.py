@@ -102,7 +102,10 @@ class Live(unittest.TestCase):
                                 ([self.link(up=False, family=None)], " wlan0 connected no"),
                                 ([self.link(up=False, family=None)], " wlan0 connecting no")):
             self.assertIn("не удалось проверить состояние сети", self.internet_case(links, stations=stations))
-        self.assertIn("не удалось проверить состояние сети", self.internet_case([self.link()], route4=None))
+        for routes in (None, [{}], [{"dst": "default", "nexthops": []}]):
+            self.assertIn("не удалось проверить состояние сети", self.internet_case([self.link()], route4=routes))
+        self.assertIn("не указал путь", self.internet_case([self.link()],
+                      route4=[{"dst": "default", "dev": "wlan0", "flags": ["linkdown"]}]))
 
     def assert_no_write(self):
         return patch.object(Path, "write_text", side_effect=AssertionError)

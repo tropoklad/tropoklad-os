@@ -203,14 +203,25 @@ def internet():
                 return unclear
             return BAD, "нет связи с сервером установки: подключи кабель или выбери Wi-Fi в tropo-install"
         if not any(connected.values()):
+            if uncertain:
+                return unclear
             return BAD, "Роутер не дал адрес. Подожди или подключи кабель."
         for family, kind in (("-4", "inet"), ("-6", "inet6")):
             routes = json.loads(run("ip", family, "-j", "route", "show", "default", timeout=2))
             if not isinstance(routes, list):
                 return unclear
-            if any(row.get("dev") in connected and kind in connected[row["dev"]]
-                   and "linkdown" not in row.get("flags", []) for row in routes):
-                return BAD, "Сеть подключена, но до сервера установки нет связи. Проверь интернет или подключи кабель."
+            for row in routes:
+                if row.get("dst") != "default":
+                    return unclear
+                if row.get("type") in ("blackhole", "unreachable", "prohibit", "throw"):
+                    continue
+                if not isinstance(row.get("dev"), str) or not isinstance(row.get("flags", []), list):
+                    uncertain = True       # например, непроверенный multipath
+                    continue
+                if row["dev"] in connected and kind in connected[row["dev"]] and "linkdown" not in row.get("flags", []):
+                    return BAD, "Сеть подключена, но до сервера установки нет связи. Проверь интернет или подключи кабель."
+        if uncertain:
+            return unclear
         return BAD, "Адрес есть, но роутер не указал путь в интернет. Подожди или подключи кабель."
     except (ValueError, KeyError, TypeError, AttributeError):
         return unclear
