@@ -1,0 +1,220 @@
+# Выборка из журнала полного CI #52213122362 (2026-12-28 UTC)
+# Источник: https://github.com/drewpratt219/tropoklad-os/actions/runs/52213122362/job/161461408305
+# Сохранены строки вопросов, проверок, предупреждений и контекст; это не весь журнал.
+
+2026-12-28T02:56:44.7732801Z === 30 дней: 2026-11-28 → 2026-12-28 ===
+2026-12-28T02:56:55.8416758Z archlinux-bootstrap-2026.11.01-x86_64.tar.zst: OK
+2026-12-28T02:56:58.3124543Z Skipping bootstrap metadata: pkglist.x86_64.txt
+2026-12-28T02:56:58.3125502Z Skipping bootstrap metadata: version
+2026-12-28T02:57:03.7360302Z warning: database file for 'core' does not exist (use '-Sy' to download)
+2026-12-28T02:57:03.7360930Z warning: database file for 'extra' does not exist (use '-Sy' to download)
+2026-12-28T02:57:03.7382467Z ### init-keyring
+2026-12-28T02:57:03.7522693Z gpg: no ultimately trusted keys found
+2026-12-28T02:57:05.2286661Z ### populate-keyring
+2026-12-28T02:57:08.8134881Z gpg: Note: third-party key signatures using the SHA1 algorithm are rejected
+2026-12-28T02:57:08.9488616Z gpg: next trustdb check due at 2026-12-31
+2026-12-28T02:57:08.9508660Z ### baseline
+2026-12-28T02:57:11.2333380Z warning: base-3-3 is up to date -- skipping
+2026-12-28T02:57:11.2420678Z :: There are 2 providers available for jack:
+2026-12-28T02:57:11.2421494Z :: Repository extra
+2026-12-28T02:57:11.2421970Z    1) jack2  2) pipewire-jack
+2026-12-28T02:57:11.2503377Z Enter a number (default=1): 
+2026-12-28T02:57:11.2503901Z :: There are 2 providers available for qt6-multimedia-backend:
+2026-12-28T02:57:11.2504318Z :: Repository extra
+2026-12-28T02:57:11.2504716Z    1) qt6-multimedia-ffmpeg  2) qt6-multimedia-gstreamer
+2026-12-28T02:57:11.2659340Z Enter a number (default=1): 
+2026-12-28T02:57:11.3171751Z Packages (686) [полный список в оригинальном журнале]
+2026-12-28T02:57:11.3209079Z Total Download Size:   1144.89 MiB
+2026-12-28T02:57:11.3209340Z Total Installed Size:  4201.39 MiB
+2026-12-28T02:57:11.3209556Z Net Upgrade Size:      3974.80 MiB
+2026-12-28T02:57:11.3209867Z :: Proceed with installation? [Y/n] 
+2026-12-28T02:58:53.0177569Z checking package integrity...
+2026-12-28T02:59:05.8988468Z checking for file conflicts...
+2026-12-28T02:59:10.0820438Z upgrading ca-certificates-mozilla...
+2026-12-28T02:59:15.2237567Z installing libmicrohttpd...
+2026-12-28T02:59:15.2259007Z installing mbedtls3...
+2026-12-28T02:59:15.2500555Z installing librist...
+2026-12-28T02:59:15.7230868Z installing openssl-3...
+2026-12-28T02:59:17.4521920Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T02:59:28.2445778Z installing cxx-rust-cssparser...
+2026-12-28T02:59:28.2535449Z installing union...
+2026-12-28T02:59:30.3445667Z installing libdispatch...
+2026-12-28T02:59:30.3876988Z installing qrcodegencpp-cmake...
+2026-12-28T02:59:30.4452176Z installing ttf-opensans...
+2026-12-28T02:59:32.0932897Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T02:59:32.2932639Z /usr/lib/tmpfiles.d/journal-nocow.conf:26: Failed to resolve specifier: uninitialized /etc/ detected, skipping.
+2026-12-28T02:59:32.2933215Z All rules containing unresolvable specifiers will be skipped.
+2026-12-28T02:59:33.0385153Z Failed to check for chroot() environment: Permission denied
+2026-12-28T02:59:33.0428027Z   Skipped: Current root is not booted.
+2026-12-28T02:59:33.1231401Z Failed to check for chroot() environment: Permission denied
+2026-12-28T02:59:33.1251688Z   Skipped: Current root is not booted.
+2026-12-28T02:59:33.2112364Z Failed to check for chroot() environment: Permission denied
+2026-12-28T02:59:33.2133661Z   Skipped: Current root is not booted.
+2026-12-28T02:59:33.6441369Z Failed to check for chroot() environment: Permission denied
+2026-12-28T02:59:33.6460728Z   Skipped: Current root is not booted.
+2026-12-28T02:59:33.7303486Z Failed to check for chroot() environment: Permission denied
+2026-12-28T02:59:33.7346302Z   Skipped: Current root is not booted.
+2026-12-28T02:59:33.8155066Z (15/28) Loading new kernel modules...
+2026-12-28T02:59:33.8977783Z System has not been booted with systemd as init system (PID 1). Can't operate.
+2026-12-28T02:59:33.8978379Z Failed to connect to system scope bus via local transport: Host is down
+2026-12-28T02:59:33.8978808Z error: command failed to execute correctly
+2026-12-28T02:59:35.3469328Z Failed to check for chroot() environment: Permission denied
+2026-12-28T02:59:35.3488848Z   Skipped: Current root is not booted.
+2026-12-28T02:59:35.4306309Z Failed to check for chroot() environment: Permission denied
+2026-12-28T02:59:35.4322282Z   Skipped: Current root is not booted.
+2026-12-28T02:59:38.3245469Z ### update
+2026-12-28T02:59:39.8314824Z Packages (284) [полный список в оригинальном журнале]
+2026-12-28T02:59:39.8338921Z Total Download Size:    883.36 MiB
+2026-12-28T02:59:39.8339158Z Total Installed Size:  2984.97 MiB
+2026-12-28T02:59:39.8339373Z Net Upgrade Size:         1.91 MiB
+2026-12-28T02:59:39.8339659Z :: Proceed with installation? [Y/n] 
+2026-12-28T02:59:46.5376420Z checking package integrity...
+2026-12-28T02:59:53.9848792Z checking for file conflicts...
+2026-12-28T02:59:57.2680692Z upgrading ca-certificates-mozilla...
+2026-12-28T03:00:03.8275376Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T03:00:04.2700971Z :: This is a systemd feature update. You may want to have a look at
+2026-12-28T03:00:04.2701692Z    NEWS for what changed, or if you observe unexpected behavior:
+2026-12-28T03:00:04.2702273Z      /usr/share/doc/systemd/NEWS
+2026-12-28T03:00:04.3207254Z upgrading archlinux-keyring...
+2026-12-28T03:00:06.7496085Z gpg: next trustdb check due at 2027-02-02
+2026-12-28T03:00:34.8504756Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T03:00:34.9759241Z /usr/lib/tmpfiles.d/journal-nocow.conf:26: Failed to resolve specifier: uninitialized /etc/ detected, skipping.
+2026-12-28T03:00:34.9759770Z All rules containing unresolvable specifiers will be skipped.
+2026-12-28T03:00:35.6563437Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:00:35.6581918Z   Skipped: Current root is not booted.
+2026-12-28T03:00:35.7483898Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:00:35.7502686Z   Skipped: Current root is not booted.
+2026-12-28T03:00:35.8406434Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:00:35.8427017Z   Skipped: Current root is not booted.
+2026-12-28T03:00:36.4610910Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:00:36.4630941Z   Skipped: Current root is not booted.
+2026-12-28T03:00:36.5543282Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:00:36.5560677Z   Skipped: Current root is not booted.
+2026-12-28T03:00:38.1149654Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:00:38.1166932Z   Skipped: Current root is not booted.
+2026-12-28T03:01:11.1323776Z === 90 дней: 2026-09-29 → 2026-12-28 ===
+2026-12-28T03:01:20.0230171Z archlinux-bootstrap-2026.09.01-x86_64.tar.zst: OK
+2026-12-28T03:01:22.5031486Z Skipping bootstrap metadata: pkglist.x86_64.txt
+2026-12-28T03:01:22.5032038Z Skipping bootstrap metadata: version
+2026-12-28T03:01:28.1273536Z warning: database file for 'core' does not exist (use '-Sy' to download)
+2026-12-28T03:01:28.1274184Z warning: database file for 'extra' does not exist (use '-Sy' to download)
+2026-12-28T03:01:28.1299197Z ### init-keyring
+2026-12-28T03:01:28.1457969Z gpg: no ultimately trusted keys found
+2026-12-28T03:01:30.9202963Z ### populate-keyring
+2026-12-28T03:01:34.4868645Z gpg: Note: third-party key signatures using the SHA1 algorithm are rejected
+2026-12-28T03:01:34.5833415Z gpg: next trustdb check due at 2026-12-31
+2026-12-28T03:01:34.5850486Z ### baseline
+2026-12-28T03:01:40.8662064Z warning: base-3-3 is up to date -- skipping
+2026-12-28T03:01:40.8733115Z :: There are 2 providers available for jack:
+2026-12-28T03:01:40.8733796Z :: Repository extra
+2026-12-28T03:01:40.8734100Z    1) jack2  2) pipewire-jack
+2026-12-28T03:01:40.8853527Z Enter a number (default=1): 
+2026-12-28T03:01:40.8854045Z :: There are 2 providers available for qt6-multimedia-backend:
+2026-12-28T03:01:40.8857843Z :: Repository extra
+2026-12-28T03:01:40.8858236Z    1) qt6-multimedia-ffmpeg  2) qt6-multimedia-gstreamer
+2026-12-28T03:01:40.9037642Z Enter a number (default=1): 
+2026-12-28T03:01:40.9552961Z Packages (681) [полный список в оригинальном журнале]
+2026-12-28T03:01:40.9586637Z Total Download Size:   1148.98 MiB
+2026-12-28T03:01:40.9586980Z Total Installed Size:  4199.74 MiB
+2026-12-28T03:01:40.9587304Z Net Upgrade Size:      4000.95 MiB
+2026-12-28T03:01:40.9587709Z :: Proceed with installation? [Y/n] 
+2026-12-28T03:03:34.0573701Z checking package integrity...
+2026-12-28T03:03:46.5256681Z checking for file conflicts...
+2026-12-28T03:03:49.9140309Z upgrading ca-certificates-mozilla...
+2026-12-28T03:03:56.9587988Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T03:03:57.3506094Z :: This is a systemd feature update. You may want to have a look at
+2026-12-28T03:03:57.3506855Z    NEWS for what changed, or if you observe unexpected behavior:
+2026-12-28T03:03:57.3507469Z      /usr/share/doc/systemd/NEWS
+2026-12-28T03:04:11.4379224Z upgrading archlinux-keyring...
+2026-12-28T03:04:13.8086334Z gpg: next trustdb check due at 2026-12-31
+2026-12-28T03:04:14.9796970Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T03:04:15.7709105Z /usr/lib/tmpfiles.d/journal-nocow.conf:26: Failed to resolve specifier: uninitialized /etc/ detected, skipping.
+2026-12-28T03:04:15.7710170Z All rules containing unresolvable specifiers will be skipped.
+2026-12-28T03:04:16.4625773Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:04:16.4644750Z   Skipped: Current root is not booted.
+2026-12-28T03:04:16.5494378Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:04:16.5514867Z   Skipped: Current root is not booted.
+2026-12-28T03:04:16.6347198Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:04:16.6371849Z   Skipped: Current root is not booted.
+2026-12-28T03:04:17.0630848Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:04:17.0648244Z   Skipped: Current root is not booted.
+2026-12-28T03:04:17.1469641Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:04:17.1485679Z   Skipped: Current root is not booted.
+2026-12-28T03:04:17.2316461Z (15/28) Loading new kernel modules...
+2026-12-28T03:04:17.3115889Z System has not been booted with systemd as init system (PID 1). Can't operate.
+2026-12-28T03:04:17.3116756Z Failed to connect to system scope bus via local transport: Host is down
+2026-12-28T03:04:17.3117413Z error: command failed to execute correctly
+2026-12-28T03:04:19.0027943Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:04:19.0048303Z   Skipped: Current root is not booted.
+2026-12-28T03:04:19.0905669Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:04:19.0927782Z   Skipped: Current root is not booted.
+2026-12-28T03:04:21.3058812Z ### update
+2026-12-28T03:04:22.2555683Z Packages (465) [полный список в оригинальном журнале]
+2026-12-28T03:04:22.2579514Z Total Download Size:   1104.99 MiB
+2026-12-28T03:04:22.2579741Z Total Installed Size:  3992.52 MiB
+2026-12-28T03:04:22.2579949Z Net Upgrade Size:       121.23 MiB
+2026-12-28T03:04:22.2580210Z :: Proceed with installation? [Y/n] 
+2026-12-28T03:04:32.0252862Z checking package integrity...
+2026-12-28T03:04:43.1469276Z checking for file conflicts...
+2026-12-28T03:04:48.1127509Z upgrading ca-certificates-mozilla...
+2026-12-28T03:04:58.3432406Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T03:04:58.4028970Z :: This is a systemd feature update. You may want to have a look at
+2026-12-28T03:04:58.4029547Z    NEWS for what changed, or if you observe unexpected behavior:
+2026-12-28T03:04:58.4030008Z      /usr/share/doc/systemd/NEWS
+2026-12-28T03:04:59.3267814Z upgrading archlinux-keyring...
+2026-12-28T03:05:01.6287143Z gpg: next trustdb check due at 2027-02-02
+2026-12-28T03:05:09.1269211Z installing libmicrohttpd...
+2026-12-28T03:05:09.1291953Z installing mbedtls3...
+2026-12-28T03:05:09.1548358Z installing librist...
+2026-12-28T03:05:09.4613739Z installing openssl-3...
+2026-12-28T03:05:33.2909924Z installing cxx-rust-cssparser...
+2026-12-28T03:05:33.3001409Z installing union...
+2026-12-28T03:05:37.2471224Z installing libdispatch...
+2026-12-28T03:05:37.2507009Z installing qrcodegencpp-cmake...
+2026-12-28T03:05:37.2522060Z installing ttf-opensans...
+2026-12-28T03:05:39.0196912Z Failed to connect to audit log, ignoring: Invalid argument
+2026-12-28T03:05:39.1456290Z /usr/lib/tmpfiles.d/journal-nocow.conf:26: Failed to resolve specifier: uninitialized /etc/ detected, skipping.
+2026-12-28T03:05:39.1457303Z All rules containing unresolvable specifiers will be skipped.
+2026-12-28T03:05:40.1960110Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:05:40.1976232Z   Skipped: Current root is not booted.
+2026-12-28T03:05:40.3166184Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:05:40.3181234Z   Skipped: Current root is not booted.
+2026-12-28T03:05:40.4139950Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:05:40.4157668Z   Skipped: Current root is not booted.
+2026-12-28T03:05:41.0453773Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:05:41.0472024Z   Skipped: Current root is not booted.
+2026-12-28T03:05:41.1459431Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:05:41.1476565Z   Skipped: Current root is not booted.
+2026-12-28T03:05:41.2449907Z (15/26) Loading new kernel modules...
+2026-12-28T03:05:41.3398130Z System has not been booted with systemd as init system (PID 1). Can't operate.
+2026-12-28T03:05:41.3398995Z Failed to connect to system scope bus via local transport: Host is down
+2026-12-28T03:05:41.3399855Z error: command failed to execute correctly
+2026-12-28T03:05:42.8090718Z Failed to check for chroot() environment: Permission denied
+2026-12-28T03:05:42.8110891Z   Skipped: Current root is not booted.
+
+2026-12-28T03:06:19.4509034Z ### Результаты реальных контейнерных запусков
+2026-12-28T03:06:19.4509449Z | Срок | Что случилось | Что скажет Тропо сейчас | Что должен сказать |
+2026-12-28T03:06:19.4509895Z |---|---|---|---|
+2026-12-28T03:06:19.4513023Z | 30 дн. (2026-11-28) | Базовая установка успешна: 788 пакетов. | После 30 дней (если archlinux-keyring не в IgnorePkg) план предложит сначала обновить ключи. | Сравнить сырой обычный -Syu с путём Тропо. |
+2026-12-28T03:06:19.4514006Z | 30 дн. (2026-11-28) | Полное обновление -Syu: код 0. | При ошибке explain() поясняет только известные шаблоны; при успехе проверка changes(). | Проверить предупреждения, новые .pacnew и состояние после перезагрузки. |
+2026-12-28T03:06:19.4515624Z | 30 дн. (2026-11-28) | :: Proceed with installation? [Y/n] | Особого сообщения нет; при ошибке остаётся исходный вывод pacman. | Кратко объяснить событие и указать безопасное действие. |
+2026-12-28T03:06:19.4516530Z | 30 дн. (2026-11-28) | Новые .pacnew: не обнаружены | changes() перечислит новые файлы после успеха; собственные управляемые файлы исключены. | Не заменять конфиги автоматически, перечислить и объяснить. |
+2026-12-28T03:06:19.4517784Z | 30 дн. (2026-11-28) | Новость: gcc-libs to be replaced by libgcc, libstdc++, etc. by next gcc release (https://archlinux.org/news/gcc-libs-to-be-replaced-by-libgcc-libstdc-etc-by-next-gcc-release/) | upgrade.news() не покажет | Проверить смысл новости для установленных пакетов: gcc-libs, libgcc, libstdc++ |
+2026-12-28T03:06:19.4519011Z | 30 дн. (2026-11-28) | Новость: Delays in onboarding (https://archlinux.org/news/delays-in-onboarding/) | upgrade.news() не покажет | Совпадение имени установленного пакета не найдено. |
+2026-12-28T03:06:19.4520147Z | 90 дн. (2026-09-29) | Базовая установка успешна: 788 пакетов. | После 30 дней (если archlinux-keyring не в IgnorePkg) план предложит сначала обновить ключи. | Сравнить сырой обычный -Syu с путём Тропо. |
+2026-12-28T03:06:19.4521002Z | 90 дн. (2026-09-29) | Полное обновление -Syu: код 0. | При ошибке explain() поясняет только известные шаблоны; при успехе проверка changes(). | Проверить предупреждения, новые .pacnew и состояние после перезагрузки. |
+2026-12-28T03:06:19.4521823Z | 90 дн. (2026-09-29) | :: Proceed with installation? [Y/n] | Особого сообщения нет; при ошибке остаётся исходный вывод pacman. | Кратко объяснить событие и указать безопасное действие. |
+2026-12-28T03:06:19.4522602Z | 90 дн. (2026-09-29) | error: command failed to execute correctly | Особого сообщения нет; при ошибке остаётся исходный вывод pacman. | Кратко объяснить событие и указать безопасное действие. |
+2026-12-28T03:06:19.4523428Z | 90 дн. (2026-09-29) | Новые .pacnew: не обнаружены | changes() перечислит новые файлы после успеха; собственные управляемые файлы исключены. | Не заменять конфиги автоматически, перечислить и объяснить. |
+2026-12-28T03:06:19.4524606Z | 90 дн. (2026-09-29) | Новость: gcc-libs to be replaced by libgcc, libstdc++, etc. by next gcc release (https://archlinux.org/news/gcc-libs-to-be-replaced-by-libgcc-libstdc-etc-by-next-gcc-release/) | upgrade.news() не покажет | Проверить смысл новости для установленных пакетов: gcc-libs, libgcc, libstdc++ |
+2026-12-28T03:06:19.4525953Z | 90 дн. (2026-09-29) | Новость: Delays in onboarding (https://archlinux.org/news/delays-in-onboarding/) | upgrade.news() не покажет | Совпадение имени установленного пакета не найдено. |
+2026-12-28T03:06:19.4527208Z | 90 дн. (2026-09-29) | Новость: Update to php ≥ 8.5.12 and/or php-legacy ≥ 8.3.36 to prevent remote code execution (https://archlinux.org/news/update-to-php-8512-andor-php-legacy-8336-to-prevent-remote-code-execution/) | upgrade.news() не покажет | Совпадение имени установленного пакета не найдено. |
+2026-12-28T03:06:19.4529000Z | 90 дн. (2026-09-29) | Новость: Update to ca-certificates-mozilla ≥ 3.131.1-1 to prevent man-in-the-middle attacks (https://archlinux.org/news/update-to-ca-certificates-mozilla-31311-1-to-prevent-man-in-the-middle-attacks/) | upgrade.news() не покажет | Проверить смысл новости для установленных пакетов: ca-certificates-mozilla |
+2026-12-28T03:06:19.4529794Z 
+2026-12-28T03:06:19.4530154Z Снимки Arch, логи и списки пакетов сохранены в папке результатов. Загрузка, смена ядра, Btrfs/GRUB, реальные службы, KDE и оборудование контейнером не проверяются.
+2026-12-28T03:06:19.4662004Z Результаты: /home/runner/work/_temp/tropo-upgrade-results
+2026-12-28T03:06:19.4713083Z ##[group]Run if [ -f "$RUNNER_TEMP/tropo-upgrade-results/table.md" ]; then
+2026-12-28T03:06:19.4713513Z [36;1mif [ -f "$RUNNER_TEMP/tropo-upgrade-results/table.md" ]; then[0m
+2026-12-28T03:06:19.4713948Z [36;1m  cat "$RUNNER_TEMP/tropo-upgrade-results/table.md" >> "$GITHUB_STEP_SUMMARY"[0m
+2026-12-28T03:06:19.4714290Z [36;1mfi[0m
+2026-12-28T03:06:19.4746936Z shell: /usr/bin/bash -e {0}
