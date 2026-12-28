@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import stat
 import time
 import xml.etree.ElementTree as ET
 from contextlib import suppress
@@ -232,41 +233,201 @@ def advisories(since):
     return '\n'.join(dict.fromkeys(notes))
 
 
-def hook_failures(output):
+_HOOK_HEADER = re.compile(r'\(\s*(\d+)\s*/\s*(\d+)\s*\)\s+(.+)')
+_HOOK_ERROR = re.compile(r'^(?:error:\s*)?(?:command failed to execute correctly|command terminated by signal \d+|'
+                         r'unable to run hook\b)', re.I)
+_BOOT_HOOK = re.compile(r'\b(?:initcpios?|mkinitcpio|initramfs|boot[ -]?loader|grub(?:-mkconfig|-install)?|'
+                        r'systemd-boot|bootctl|dracut)\b', re.I)
+_DKMS_HOOK = re.compile(r'\bdkms\b', re.I)
+_MODULE_HOOK = re.compile(r'\b(?:kernel modules|modules of the kernel|depmod)\b', re.I)
+_LOG_RECORD = re.compile(r'^\[[^\]\n]+\] \[(PACMAN|ALPM|ALPM-SCRIPTLET)\] (.*)$')
+_LOG_HOOK = re.compile(r"running '([^'\n]+\.hook)'\.\.\.$")
+
+
+def _hook_line(text):
+    # Терминальная раскраска не участвует в сопоставлении журнала и вывода.
+    text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
+    return ''.join(char for char in text if char.isprintable() or char == '\t').strip()
+
+
+def hook_log_start(args):
+    """Запомнить конец именно того журнала pacman, который он будет писать."""
+    config = ('--config', args[args.index('--config') + 1]) if '--config' in args else ()
+    result = sh('pacman-conf', *config, 'LogFile', errors=False)
+    if not result.ok or not result.out.strip().startswith('/') or '\n' in result.out.strip():
+        return None
+    path = Path(result.out.strip())
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        return path, (info.st_dev, info.st_ino), info.st_size
+    except FileNotFoundError:
+        return path, None, 0
+    except OSError:
+        return None
+
+
+def hook_log_end(start):
+    """Только добавленные записи, не прежние обновления и не другой файл после ротации."""
+    if start is None:
+        return ''
+    path, inode, offset = start
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as file:
+            info = os.fstat(file.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_size < offset
+                    or (inode is not None and inode != (info.st_dev, info.st_ino))):
+                return ''
+            file.seek(offset)
+            data = file.read(8 * 1024 * 1024 + 1)
+        return data.decode(errors='replace') if len(data) <= 8 * 1024 * 1024 else ''
+    except OSError:
+        return ''
+
+
+def _hook_records(log):
+    """libalpm записывает имя hook от [ALPM], а вывод его процесса от [ALPM-SCRIPTLET]."""
+    groups = {'pre': [], 'post': []}
+    phase, commands, active = 'pre', 0, None
+    for raw in log.split('\n'):
+        if not (record := _LOG_RECORD.fullmatch(raw)):
+            continue
+        actor, line = record.groups()
+        if actor == 'PACMAN' and line.startswith('Running '):
+            commands += 1
+        if actor == 'ALPM':
+            if line == 'transaction started':
+                phase, active = 'transaction', None
+            elif line == 'transaction completed':
+                phase, active = 'post', None
+            elif phase in groups and (match := _LOG_HOOK.fullmatch(line)):
+                active = (match[1], [])
+                groups[phase].append(active)
+        elif actor == 'ALPM-SCRIPTLET' and active is not None:
+            active[1].append(_hook_line(line))
+    return groups if commands == 1 else None
+
+
+def _failed_hooks(output, log):
+    """Сверить упорядоченные строки с журналом; None означает, что источник не подтверждён.
+
+    pacman callback.c печатает настоящую строку номера шага перед scriptlet_info и flush stdout.
+    libalpm util.c пишет каждую строку дочернего процесса в ALPM-SCRIPTLET до callback;
+    ALPM running ... из hook.c записывается перед началом шага. Ошибка выхода идёт отдельно (stderr).
+    Поэтому после настоящего заголовка сначала потребляем все строки ребёнка, даже если они
+    выглядят как заголовок или ошибка pacman. Только потом ищем ошибку самого pacman.
+    """
+    if (groups := _hook_records(log)) is None:
+        return None
+    lines = [_hook_line(line) for line in output.split('\n')]
+    cursor = 0
+    failed = []
+    accounted = 0
+    markers = tuple(f':: Running {phase}-transaction hooks...' for phase in ('pre', 'post'))
+    seen_markers = 0
+    for phase, hooks in groups.items():
+        if not hooks:
+            continue
+        marker = f':: Running {"pre" if phase == "pre" else "post"}-transaction hooks...'
+        try:
+            cursor = lines.index(marker, cursor) + 1
+            seen_markers += 1
+        except ValueError:
+            return None
+        for position, (name, scriptlet) in enumerate(hooks, 1):
+            # Сверяем номер и число шагов с упорядоченным журналом, а не с текстом крючка.
+            if cursor >= len(lines) or not (header := _HOOK_HEADER.fullmatch(lines[cursor])):
+                return None
+            if (int(header[1]), int(header[2])) != (position, len(hooks)):
+                return None
+            title = header[3].removesuffix('...').strip()
+            cursor += 1
+            if lines[cursor:cursor + len(scriptlet)] != scriptlet:
+                return None
+            cursor += len(scriptlet)
+            accounted += sum(bool(_HOOK_ERROR.match(line)) for line in scriptlet)
+            seen_markers += sum(line in markers for line in scriptlet)
+            errors = []
+            # После scriptlet остаются только сообщения самого pacman до следующего заголовка.
+            while cursor < len(lines) and not _HOOK_HEADER.fullmatch(lines[cursor]):
+                if lines[cursor].startswith(':: '):
+                    break
+                if _HOOK_ERROR.match(lines[cursor]):
+                    errors.append(lines[cursor])
+                    accounted += 1
+                cursor += 1
+            if errors:
+                failed.append((name, title, scriptlet, errors))
+    # Нет записей о hook, но сообщение есть: не доверять номеру из терминала.
+    if accounted != sum(bool(_HOOK_ERROR.match(line)) for line in lines) or seen_markers != sum(
+            line in markers for line in lines):
+        return None
+    return failed
+
+
+@dataclass(frozen=True)
+class HookReport:
+    fatal: bool
+    warning: str = ''
+    reboot_safe: bool = True
+
+
+def hook_failures(output, log=''):
     """Код pacman 0 не значит, что каждый шаг настройки прошёл."""
-    steps = []
-    boot = False
-    modules = False
-    step = ''
-    for line in output.splitlines():
-        # Убираем управляющие коды терминала, но сохраняем имя шага.
-        line = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line).strip()
-        if line.startswith((':: Running ', ':: Processing ', ':: Starting ')):
-            step = ''
-        if match := re.match(r'\(\s*\d+\s*/\s*\d+\s*\)\s+(.+)', line):
-            step = match[1].removesuffix('...').strip()
-        if re.match(r'^(?:error:\s*)?command failed to execute correctly', line, re.I):
-            what = step or 'неизвестный шаг'
-            if re.search(r'\b(?:initcpios?|mkinitcpio|initramfs|boot[ -]?loader|grub(?:-mkconfig|-install)?|'
-                         r'systemd-boot|bootctl|dracut)\b', what, re.I):
-                boot = True
-            if re.search(r'\b(?:kernel modules|modules of the kernel)\b', what, re.I):
-                modules = True
-                if what == 'Loading new kernel modules':
-                    what = 'загрузка новых модулей ядра (Loading new kernel modules)'
-            if what not in steps:
-                steps.append(what)
-    if not steps:
-        return False, ''
-    details = 'Не завершились шаги настройки: ' + '; '.join(steps) + '.'
+    if (failed := _failed_hooks(output, log)) is None:
+        if any(_HOOK_ERROR.match(_hook_line(line)) for line in output.split('\n')):
+            return HookReport(True, 'Не удалось определить, какой шаг настройки отказал: журнал pacman не совпал с выводом. '
+                                    'Не перезагружай компьютер: безопасный результат обновления не подтверждён.', False)
+        return HookReport(False, 'Не удалось сверить шаги настройки с журналом pacman. Проверь, всё ли работает.')
+    if not failed:
+        return HookReport(False)
+    steps, reasons, dkms_modules, dkms_kernels = [], [], [], []
+    boot, modules, dkms = False, False, False
+    for name, title, scriptlet, errors in failed:
+        identity = f'{name} {title}'
+        steps.append(title or name)
+        critical = bool(_BOOT_HOOK.search(identity))
+        is_dkms = bool(_DKMS_HOOK.search(identity))
+        boot |= critical
+        dkms |= is_dkms
+        modules |= bool(_MODULE_HOOK.search(identity))
+        if critical or is_dkms:
+            count = len(reasons)
+            for line in scriptlet:
+                if re.search(r'\b(?:error|failed|not found|cannot)\b', line, re.I) and line[:240] not in reasons:
+                    reasons.append(line[:240])
+                if (is_dkms and (match := re.search(
+                        r'(?:dkms\s+install\s+(?:--[\w-]+\s+)*|/var/lib/dkms/)([\w.+-]+)[/ ]', line))
+                        and match[1] not in dkms_modules):
+                    dkms_modules.append(match[1])
+                if (is_dkms and (match := re.search(r'(?:\s-k\s+|\bkernel(?: version)?[: ]\s*)([0-9][\w.+-]*)',
+                                                   line, re.I)) and match[1] not in dkms_kernels):
+                    dkms_kernels.append(match[1])
+            if len(reasons) == count:
+                reasons.extend(errors[:1])
+    details = 'Не завершились шаги настройки: ' + '; '.join(dict.fromkeys(steps)) + '.'
+    if reasons:
+        details += ' Причина: ' + '; '.join(reasons[:3])
+        if not details.endswith(('.', '!', '?')):
+            details += '.'
     if boot:
-        # Не утверждаем, что отменили: engine сообщает об этом только после успешного возврата.
-        return True, 'Образ загрузки не собрался. ' + details
+        return HookReport(True, 'Образ загрузки не собрался. ' + details
+                          + ' Проверь указанный модуль или настройку загрузки вручную: Тропо сам не правит '
+                          'загрузочные настройки. '
+                          'Повтори обновление после исправления.', False)
+    if dkms:
+        names = ', '.join(dkms_modules) or 'не указан в выводе'
+        kernels = ', '.join(dkms_kernels) or 'не указано в выводе'
+        return HookReport(False, details + f' Не собрался модуль DKMS ({names}), ядро: {kernels}. Не перезагружай компьютер: '
+                          'может пропасть драйвер. Проверь совместимость модуля с ядром или отмени изменение через tropo undo.',
+                          False)
     if modules:
         details += ' Перезагрузи компьютер, затем проверь, всё ли работает.'
     else:
         details += ' Проверь, всё ли работает.'
-    return False, details
+    return HookReport(False, details)
 
 
 def ignored():
@@ -319,10 +480,12 @@ def modules():
     return (MODULES / os.uname().release / 'kernel').is_dir()
 
 
-def changes(before, had_modules):
+def changes(before, had_modules, *, reboot_safe=True):
     notes = []
     if had_modules and not modules():
-        notes.append('Ядро обновилось, старые модули удалены. Перезагрузи компьютер, иначе новая флешка может не открыться.')
+        notes.append('Ядро обновилось, старые модули удалены. ' + (
+            'Перезагрузи компьютер, иначе новая флешка может не открыться.' if reboot_safe else
+            'Не перезагружай компьютер, пока не проверишь обновление или не отменишь его.'))
     if new := sorted(files() - before):
         notes.append(f'Новых .pacnew: {len(new)}. Сравни вручную:\n' + '\n'.join(map(str, new)))
     return '\n'.join(notes)

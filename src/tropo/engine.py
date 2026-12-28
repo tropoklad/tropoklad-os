@@ -127,6 +127,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
     units: dict[str, bool] = {}                # затронутые службы: работала ли каждая до изменения
     out: list[str] = []
     bad: list[str] = []
+    reboot_safe = True
     try:
         if big:
             snap.way_back(pre)
@@ -150,6 +151,8 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
                         break
                 upgrade.progress.get()("Устанавливаю пакеты Arch…")
             r = ALL[name].run(args)
+            if name == "update_system":
+                reboot_safe = r.reboot_safe
             out.append(r.out)
             if not r.ok:
                 bad.append(f"не вышло {describe(name, args)}")
@@ -163,7 +166,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
                 after = _revive(before, after)
             bad = health.worse(before, after)
             if updating and not bad:
-                out.append(upgrade.changes(previous, modules))
+                out.append(upgrade.changes(previous, modules, reboot_safe=reboot_safe))
     except (OSError, ValueError, Refused, TropoError) as e:
         bad.append(f"ошибка: {e}")
     except KeyboardInterrupt:

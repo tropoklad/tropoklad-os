@@ -283,19 +283,39 @@ class Upgrade(unittest.TestCase):
             cli.cmd_update(None)
         self.assertIn('дыру в сертификатах', ask.call_args.args[0])
 
+    def _hook_fixture(self, hooks):
+        """Формат libalpm hook.c / util.c, настоящий вывод и строки дочернего процесса отдельно."""
+        stamp = '[2026-12-28T04:00:00+0000]'
+        log = [f"{stamp} [PACMAN] Running 'pacman -Syyu'", f'{stamp} [ALPM] transaction started',
+               f'{stamp} [ALPM] transaction completed']
+        output = [':: Running post-transaction hooks...']
+        for index, (name, title, child, failed) in enumerate(hooks, 1):
+            log.append(f"{stamp} [ALPM] running '{name}'...")
+            output.append(f'({index}/{len(hooks)}) {title}...')
+            for line in child:
+                log.append(f'{stamp} [ALPM-SCRIPTLET] {line}')
+                output.append(line)
+            if failed:
+                output.append('error: command failed to execute correctly')
+        return '\n'.join(output) + '\n', '\n'.join(log) + '\n'
+
     def test_hook_and_false_mirror_explanation(self):
         from tropo import upgrade
 
-        raw = (':: Running post-transaction hooks...\n(15/26) Loading new kernel modules...\n'
-               'System has not been booted with systemd as init system (PID 1). Can\'t operate.\n'
-               'Failed to connect to system scope bus via local transport: Host is down\n'
-               'error: command failed to execute correctly\n(16/26) Rebuilding certificate stores...\n')
-        boot, text = upgrade.hook_failures(raw)
-        self.assertFalse(boot)
+        raw, log = self._hook_fixture([
+            ('30-systemd-modules-load.hook', 'Loading new kernel modules',
+             ["System has not been booted with systemd as init system (PID 1). Can't operate.",
+              'Failed to connect to system scope bus via local transport: Host is down'], True),
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False),
+        ])
+        report = upgrade.hook_failures(raw, log)
+        text = report.warning
+        self.assertFalse(report.fatal)
         self.assertIn('Loading new kernel modules', text)
         self.assertIn('Перезагрузи компьютер', text)
         self.assertNotIn('Rebuilding certificate stores', text)
-        self.assertEqual(upgrade.hook_failures('(16/26) Rebuilding certificate stores...\n'), (False, ''))
+        success, success_log = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False)])
+        self.assertEqual(upgrade.hook_failures(success, success_log), upgrade.HookReport(False))
         for line in ('Failed to connect to audit log, ignoring: Invalid argument',
                      'Failed to connect to system scope bus via local transport: Host is down',
                      'Failed to connect to system scope bus via local transport: Connection refused',
@@ -308,21 +328,26 @@ class Upgrade(unittest.TestCase):
         self.assertIn(raw, upgrade.explain(raw))
 
     def test_pacman_success_with_failed_hook(self):
-        from tropo import actions, journal
+        from tropo import actions, journal, upgrade
         from tropo.base import Done
 
-        raw = (':: Running post-transaction hooks...\n(15/26) Loading new kernel modules...\n'
-               "System has not been booted with systemd as init system (PID 1). Can't operate.\n"
-               'Failed to connect to system scope bus via local transport: Host is down\n'
-               'error: command failed to execute correctly\n(16/26) Rebuilding certificate stores...\n')
-        with patch.object(actions, 'sh', return_value=Done(0, raw)):
+        raw, log = self._hook_fixture([
+            ('30-systemd-modules-load.hook', 'Loading new kernel modules',
+             ['Failed to connect to system scope bus via local transport: Host is down'], True),
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False),
+        ])
+        with (patch.object(actions, 'sh', return_value=Done(0, raw)),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             result = actions._pacman('-Syyu')
             self.assertTrue(result.ok)
             self.assertIn('Loading new kernel modules', result.out)
             self.assertIn('Перезагрузи компьютер', result.out)
-        with patch.object(actions, 'sh', return_value=Done(0, '(16/26) Rebuilding certificate stores...\n')):
+        success, success_log = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False)])
+        with (patch.object(actions, 'sh', return_value=Done(0, success)),
+              patch.object(upgrade, 'hook_log_end', return_value=success_log)):
             self.assertEqual(actions._pacman('-Syyu').out, '')
-        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             done = self.apply()
         self.assertTrue(done.ok)
         self.assertIn('Loading new kernel modules', done.text)
@@ -335,23 +360,33 @@ class Upgrade(unittest.TestCase):
         from tropo import actions, journal, upgrade
         from tropo.base import Done
 
-        err = 'error: command failed to execute correctly\n'
-        module = '(1/3) Loading new kernel modules...\n' + err
-        for step in ('Updating linux initcpios', 'Running mkinitcpio', 'Building initramfs',
-                     'Updating GRUB bootloader', 'Updating systemd-boot'):
+        for name, step in (('90-mkinitcpio-install.hook', 'Updating linux initcpios'),
+                           ('90-mkinitcpio-install.hook', 'Running mkinitcpio'),
+                           ('90-mkinitcpio-install.hook', 'Building initramfs'),
+                           ('99-grub.hook', 'Updating GRUB bootloader'),
+                           ('95-systemd-boot.hook', 'Updating systemd-boot')):
             with self.subTest(step=step):
-                raw = module + f'(2/3) {step}...\n' + err + '(3/3) Rebuilding certificate stores...\n'
-                boot, text = upgrade.hook_failures(raw)
-                self.assertTrue(boot)
+                raw, log = self._hook_fixture([
+                    ('30-systemd-modules-load.hook', 'Loading new kernel modules', [], True),
+                    (name, step, ["==> ERROR: module not found: 'broken_driver'",
+                                  '(3/3) Rebuilding certificate stores...'], True),
+                    ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False),
+                ])
+                report = upgrade.hook_failures(raw, log)
+                text = report.warning
+                self.assertTrue(report.fatal)
                 self.assertIn(step, text)
+                self.assertIn("module not found: 'broken_driver'", text)
                 self.assertNotIn('Перезагрузи', text)
-                with patch.object(actions, 'sh', return_value=Done(0, raw)):
+                with (patch.object(actions, 'sh', return_value=Done(0, raw)),
+                      patch.object(upgrade, 'hook_log_end', return_value=log)):
                     result = actions._pacman('-Syyu')
                 self.assertFalse(result.ok)
                 self.assertIn('Образ загрузки не собрался', result.out)
-                self.assertNotIn('Вернул', result.out)  # возврат ещё не произошёл
+                self.assertNotIn('Вернул', result.out)
         self.snap.revert.reset_mock()
-        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             done = self.apply()
         self.assertFalse(done.ok)
         self.assertIn('Образ загрузки не собрался', done.text)
@@ -361,12 +396,15 @@ class Upgrade(unittest.TestCase):
         self.snap.revert.assert_called_once_with(10, 11)
 
     def test_other_hook_failure_does_not_revert_or_reboot(self):
-        from tropo import actions, journal
+        from tropo import actions, journal, upgrade
         from tropo.base import Done
 
-        raw = ('(1/2) Rebuilding certificate stores...\nerror: command failed to execute correctly\n'
-               '(2/2) Updating font cache...\n')
-        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+        raw, log = self._hook_fixture([
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], True),
+            ('90-fontconfig.hook', 'Updating font cache', [], False),
+        ])
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             done = self.apply()
         self.assertTrue(done.ok)
         self.assertIn('Rebuilding certificate stores', done.text)
@@ -374,6 +412,215 @@ class Upgrade(unittest.TestCase):
         self.assertNotIn('Перезагрузи', done.text)
         self.assertEqual(journal.get(done.id)['status'], 'done')
         self.snap.revert.assert_not_called()
+
+    def test_dkms_failure_says_module_and_no_reboot(self):
+        from tropo import upgrade
+
+        raw, log = self._hook_fixture([
+            ('30-systemd-modules-load.hook', 'Loading new kernel modules', [], True),
+            ('70-dkms-install.hook', 'Install DKMS modules',
+             ['==> dkms install --no-depmod nvidia/580.95.05 -k 6.17.7-arch1-1',
+              'Error! Bad return status for module build on kernel: 6.17.7-arch1-1',
+              'Consult /var/lib/dkms/nvidia/580.95.05/build/make.log'], True),
+        ])
+        report = upgrade.hook_failures(raw, log)
+        text = report.warning
+        self.assertFalse(report.fatal)
+        self.assertIn('nvidia', text)
+        self.assertIn('6.17.7-arch1-1', text)
+        self.assertIn('tropo undo', text)
+        self.assertIn('Не перезагружай', text)
+        self.assertNotIn('Перезагрузи компьютер', text)
+        self.assertFalse(report.reboot_safe)
+        # Даже если старые модули ядра исчезли, итоговый отчёт engine не предлагает перезагрузку.
+        from tropo import actions
+        from tropo.base import Done
+
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log),
+              patch.object(upgrade, 'modules', side_effect=[True, False])):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertIn('Ядро обновилось', done.text)
+        self.assertIn('Не перезагружай компьютер', done.text)
+        self.assertNotIn('Перезагрузи компьютер', done.text)
+        self.snap.revert.assert_not_called()
+
+    def test_fake_header_and_error_in_child_are_data(self):
+        from tropo import upgrade
+
+        raw, log = self._hook_fixture([
+            ('70-ordinary.hook', 'Some harmless hook',
+             ['(2/2) Updating linux initcpios...', 'error: command failed to execute correctly'], False),
+            ('90-mkinitcpio-install.hook', 'Updating linux initcpios', [], False),
+        ])
+        self.assertEqual(upgrade.hook_failures(raw, log), upgrade.HookReport(False))
+        raw, log = self._hook_fixture([
+            ('70-ordinary.hook', 'Some harmless hook', ['(2/2) Updating linux initcpios...'], True),
+            ('90-mkinitcpio-install.hook', 'Updating linux initcpios', [], False),
+        ])
+        result = upgrade.hook_failures(raw, log)
+        self.assertFalse(result.fatal)
+        self.assertIn('Some harmless hook', result.warning)
+        self.assertNotIn('Updating linux initcpios', result.warning)
+        # Если журнал утрачен, нельзя выдавать ложный успех и предлагать перезагрузку.
+        self.assertTrue(upgrade.hook_failures(raw, '').fatal)
+        self.assertNotIn('Перезагрузи компьютер', upgrade.hook_failures(raw, '').warning)
+
+    def test_unavailable_log_without_error_does_not_revert(self):
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        raw, log = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False)])
+        for missing in ('', log.replace('80-ca-certificates.hook', 'other.hook').replace(
+                '[ALPM] transaction completed', '[ALPM] transaction failed')):
+            with self.subTest(log=missing):
+                result = upgrade.hook_failures(raw, missing)
+                self.assertFalse(result.fatal)
+                self.assertIn('Не удалось сверить', result.warning)
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value='')):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertIn('Не удалось сверить', done.text)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.snap.revert.assert_not_called()
+
+    def test_unavailable_log_with_error_reverts(self):
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        raw, _ = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], True)])
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value='')):
+            done = self.apply()
+        self.assertFalse(done.ok)
+        self.assertIn('Не удалось определить', done.text)
+        self.assertEqual(journal.get(done.id)['status'], 'reverted')
+        self.snap.revert.assert_called_once_with(10, 11)
+
+    def test_real_pacman_hook_output(self):
+        # Не сочинённый вывод: https://github.com/drewpratt219/tropoklad-os/actions/runs/52228698144/job/161511265909
+        # Rootless Arch container, настоящий pacman -U, оба кода 0. Dummy package запускает
+        # настоящий mkinitcpio с отсутствующим модулем, DKMS без исходников и безобидный hook-имитатор.
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        boot_out = (
+            ':: Running post-transaction hooks...\n'
+            '(1/4) Arming ConditionNeedsUpdate...\n'
+            '(2/4) Updating linux initcpios...\n'
+            "==> Starting build: '7.3.11-arch1-2'\n"
+            '  -> Running build hook: [base]\n'
+            "==> ERROR: module not found: 'tropo_fixture_missing_module'\n"
+            '==> WARNING: No modules were added to the image. This is probably not what you want.\n'
+            "==> Creating zstd-compressed initcpio image: '/tmp/tropo-probe.img'\n"
+            '==> WARNING: errors were encountered during the build. The image may not be complete.\n'
+            '(3/4) Rebuilding certificate stores...\n'
+            'error: command failed to execute correctly\n'
+            '(3/4) Harmless hook prints similar text...\n'
+            '(3/4) Updating linux initcpios...\n'
+            'error: command failed to execute correctly\n'
+            '(4/4) Ordinary hook fails...\n'
+            'error: command failed to execute correctly\n'
+        )
+        boot_log = (
+            "[2026-12-28T05:04:36+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /t"
+            "mp/tropo-probe-boot-1-1-any.pkg.tar'\n"
+            '[2026-12-28T05:04:36+0000] [ALPM] transaction started\n'
+            '[2026-12-28T05:04:36+0000] [ALPM] installed tropo-probe-boot (1-1)\n'
+            '[2026-12-28T05:04:37+0000] [ALPM] transaction completed\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '35-systemd-update.hook'...\n"
+            "[2026-12-28T05:04:37+0000] [ALPM] running '91-tropo-probe-mk.hook'...\n"
+            "[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+            "[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> ERROR: module not found: 'tropo_fixture_missing_module'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> WARNING: No modules were added to the'
+            ' image. This is probably not what you want.\n'
+            "[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image: '/tmp/tropo-probe.img'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> WARNING: errors were encountered duri'
+            'ng the build. The image may not be complete.\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] (3/4) Rebuilding certificate stores...\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '92-tropo-probe-fake.hook'...\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] (3/4) Updating linux initcpios...\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] error: command failed to execute correctly\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '93-tropo-probe-ordinary.hook'...\n"
+        )
+        dkms_out = (
+            ':: Running post-transaction hooks...\n'
+            '(1/2) Arming ConditionNeedsUpdate...\n'
+            '(2/2) Install DKMS modules...\n'
+            '==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+            '\n'
+            'Error! Could not find module source directory.\n'
+            'Directory: /usr/src/tropo-fixture-1.0 does not exist.\n'
+            'error: command failed to execute correctly\n'
+        )
+        dkms_log = (
+            "[2026-12-28T05:04:37+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /t"
+            "mp/tropo-probe-dkms-1-1-any.pkg.tar'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM] transaction started\n'
+            '[2026-12-28T05:04:37+0000] [ALPM] installed tropo-probe-dkms (1-1)\n'
+            '[2026-12-28T05:04:37+0000] [ALPM] transaction completed\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '35-systemd-update.hook'...\n"
+            "[2026-12-28T05:04:37+0000] [ALPM] running '91-tropo-probe-dkms.hook'...\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] \n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] Error! Could not find module source directory.\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] Directory: /usr/src/tropo-fixture-1.0 does not exist.\n'
+        )
+
+        boot = upgrade.hook_failures(boot_out, boot_log)
+        self.assertTrue(boot.fatal)
+        self.assertFalse(boot.reboot_safe)
+        self.assertIn("module not found: 'tropo_fixture_missing_module'", boot.warning)
+        self.assertIn('Тропо сам не правит загрузочные настройки', boot.warning)
+        self.assertNotIn('write_config', boot.warning)
+        self.assertIn('Ordinary hook fails', boot.warning)
+        self.assertNotIn('Rebuilding certificate stores', boot.warning)
+        self.assertNotIn('Harmless hook', boot.warning)
+        self.assertNotIn('Перезагрузи компьютер', boot.warning)
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, boot_out)]),
+              patch.object(upgrade, 'hook_log_end', return_value=boot_log)):
+            done = self.apply()
+        self.assertFalse(done.ok)
+        self.assertEqual(journal.get(done.id)['status'], 'reverted')
+        self.snap.revert.assert_called_once_with(10, 11)
+        self.assertIn('Вернул файлы как были', done.text)
+        self.assertIn('tropo_fixture_missing_module', done.text)
+
+        dkms = upgrade.hook_failures(dkms_out, dkms_log)
+        self.assertFalse(dkms.fatal)
+        self.assertFalse(dkms.reboot_safe)
+        for word in ('tropo-fixture', '7.3.11-arch1-2', 'Could not find module source directory',
+                     'Не перезагружай компьютер', 'tropo undo'):
+            self.assertIn(word, dkms.warning)
+        self.snap.revert.reset_mock()
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, dkms_out)]),
+              patch.object(upgrade, 'hook_log_end', return_value=dkms_log),
+              patch.object(upgrade, 'modules', side_effect=[True, False])):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.assertNotIn('Перезагрузи компьютер', done.text)
+        self.assertIn('tropo undo', done.text)
+        self.snap.revert.assert_not_called()
+
+    def test_log_cursor_ignores_old_entries_and_rotation(self):
+        from tropo import upgrade
+        from tropo.base import Done
+
+        path = self.root / 'pacman.log'
+        path.write_text('old\n')
+        self.pac.return_value = Done(0, str(path) + '\n')
+        start = upgrade.hook_log_start(('-Syyu', '--config', '/tmp/other.conf'))
+        self.pac.assert_called_once_with('pacman-conf', '--config', '/tmp/other.conf', 'LogFile', errors=False)
+        with path.open('a') as file:
+            file.write('new\n')
+        self.assertEqual(upgrade.hook_log_end(start), 'new\n')
+        path.rename(self.root / 'old.log')
+        path.write_text('rotated\n')
+        self.assertEqual(upgrade.hook_log_end(start), '')
 
     def test_service_fell_while_files_were_replaced(self):
         """Служба упёрлась в предел запусков, пока pacman менял её файлы: поднимаем. Не поднялась, значит сломана."""
