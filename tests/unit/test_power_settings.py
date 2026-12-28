@@ -97,6 +97,7 @@ class PowerLook(unittest.TestCase):
         self.enterContext(patch.object(look, "SAVED", self.home / "journal"))
         self.db = {("AC", "LidAction"): "1", ("LowBattery", "LidAction"): "2"}
         self.writes = []
+        self.effective_overrides = {}
         self.failure = None
         self.enterContext(patch.object(session, "as_power_person", side_effect=self.kconfig))
 
@@ -111,7 +112,10 @@ class PowerLook(unittest.TestCase):
         self.assertIn(key, ("LidAction", "PowerButtonAction"))
         if cmd == "kreadconfig6":
             missing = args[args.index("--default") + 1]
-            return Done(0, self.db.get((profile, key), missing) + "\n")
+            value = self.db.get((profile, key), missing)
+            if path == "powerdevilrc":
+                value = self.effective_overrides.get((profile, key), value)
+            return Done(0, value + "\n")
         self.assertEqual(cmd, "kwriteconfig6")
         value = None if "--delete" in args else args[-1]
         if self.failure == (profile, key, value):
@@ -135,6 +139,14 @@ class PowerLook(unittest.TestCase):
         self.assertEqual(self.db, {("AC", "LidAction"): "1", ("LowBattery", "LidAction"): "2",
                                    ("Battery", "LidAction"): "8"})
         self.assertEqual(self.refresh.call_count, 2)
+
+    def test_changed_effective_choice_does_not_get_overwritten(self):
+        self.look.power_apply(1, self.owner, "lid", "ignore")
+        self.effective_overrides["AC", "LidAction"] = "8"
+        note = self.look.restore(1)
+        self.assertIn("ручной выбор сохранён", note)
+        self.assertEqual(self.db["AC", "LidAction"], "0")
+        self.assertEqual(self.effective_overrides["AC", "LidAction"], "8")
 
     def test_button_only_saved_and_absent_keys_removed(self):
         ok, text = self.look.power_apply(1, self.owner, "power", "sleep")
@@ -227,6 +239,10 @@ class PowerActions(unittest.TestCase):
             self.actions._write(a)
         write.assert_not_called()
         self.assertFalse(self.actions._file(a))
+        self.get_owner.return_value = None
+        with patch.object(self.actions, "write_atomic") as write, self.assertRaisesRegex(Refused, "power_behavior"):
+            self.actions._write(a)
+        write.assert_not_called()
         self.get_owner.side_effect = Refused("не знаю держателя")
         with patch.object(self.actions, "write_atomic") as write, self.assertRaises(Refused):
             self.actions._write(a)

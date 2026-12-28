@@ -87,7 +87,7 @@ def power_cid() -> int:
 
 def _power_path(owner: session.PowerOwner) -> Path:
     result = session.as_power_person(owner, "/usr/lib/qt6/bin/qtpaths6", "--writable-path", "GenericConfigLocation")
-    raw = result.out.strip()
+    raw = result.out.removesuffix("\n").removesuffix("\r")
     if not result.ok or not raw.startswith("/") or not raw.isprintable():
         raise Refused("Не удалось определить папку настроек PowerDevil этого пользователя.")
     return Path(raw) / POWER_FILE
@@ -172,7 +172,7 @@ def _power_load(cid: int) -> list[dict]:
     return records
 
 
-def _power_restore_record(owner: session.PowerOwner, record: dict) -> tuple[bool, list[str]]:
+def _power_restore_record(owner: session.PowerOwner, record: dict, *, immediate=False) -> tuple[bool, list[str]]:
     """Сравнить с НАШИМ значением, а не вернуть весь пользовательский файл."""
     if (owner.uid, owner.person) != (record["uid"], record["person"]):
         raise Refused("Настройки PowerDevil теперь принадлежат другому сеансу. Не трогаю.")
@@ -189,7 +189,7 @@ def _power_restore_record(owner: session.PowerOwner, record: dict) -> tuple[bool
             current = power_read(owner, path, profile, key)
             if current == before:
                 continue
-            if current != after:
+            if current != after or (not immediate and power_read(owner, POWER_FILE, profile, key) != after):
                 notes.append(f"PowerDevil {profile}/{key}: ручной выбор сохранён, не затираю.")
                 continue
             changed = True
@@ -272,7 +272,7 @@ def power_apply(cid: int, owner: session.PowerOwner, event: str, behavior: str) 
     except (OSError, Refused) as error:
         # Немедленно вернуть только записанное нами, даже если демон перестал отвечать после записи.
         try:
-            changed, notes = _power_restore_record(owner, record)
+            changed, notes = _power_restore_record(owner, record, immediate=True)
         except (OSError, Refused) as back:
             changed, notes = False, [f"Не удалось подтвердить возврат: {back}"]
         if changed:

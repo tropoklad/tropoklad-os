@@ -780,7 +780,7 @@ def _power_logind(a: Args) -> Result:
         allowed = _keys("Login", "|".join(keys))
         if _strange(old, allowed):
             return Result(False, "В нашем файле logind уже есть другие настройки. Не стираю их.")
-    result = _write(config)
+    result = _write(config, power=True)
     if not result.ok:
         return result
     if (session.power_owner(event) is not None or any(session.logind_power_value(key) != value for key in keys)
@@ -818,8 +818,11 @@ def _power_proof(a: Args) -> bool:
         return False
 
 
-def _write(a: Args) -> Result:
-    _logind_power_guard(a)
+def _write(a: Args, *, power=False) -> Result:
+    entries = _logind_power_guard(a)
+    if not power and any(key in ("HandleLidSwitch", "HandleLidSwitchExternalPower", "HandlePowerKey")
+                         and value in ("ignore", "suspend", "sleep") for key, value in entries):
+        raise Refused("Для крышки или кнопки питания используй power_behavior: он проверяет, кто держит событие.")
     p = Path(a["path"])
     old = p.read_text(errors="replace") if p.is_file() else ""
     write_atomic(p, a["content"])
@@ -896,6 +899,8 @@ def _has(a: Args) -> bool:
 def _file(a: Args) -> bool:
     try:
         entries = _logind_power_guard(a)
+        if any(key == "HandlePowerKey" and value in ("ignore", "suspend", "sleep") for key, value in entries):
+            return False  # запись кнопки не доказывает её действие
         if any(session.logind_power_value(key) != value for key, value in entries):
             return False
     except (OSError, Refused):
