@@ -289,6 +289,7 @@ PlasmoidItem {
             small: root.small
             visible: !above.visible
         }
+        PlacementRepair { applet: root }
         OverlayPosition {
             id: position
             desk: here
