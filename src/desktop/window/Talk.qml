@@ -9,6 +9,9 @@ Item {
     readonly property string folder: Application.arguments[Application.arguments.length - 1]    // личная папка для разговора
     property bool busy: false
     property bool joining: false
+    property string previewSource: ""
+    property string request: ""
+    property string digest: ""
     property string previous: ""
     property var live: []               // что агент говорит прямо сейчас
     property string question: ""        // чего он ждёт от человека
@@ -26,7 +29,10 @@ Item {
 
     // Ключ или просьбу кладём в личную папку, а не в команду: команды видны всем программам.
     function start(args: var, key: string) {
-        run("start", args, key);
+        if (key && args.length === 2 && args[0] === "do" && args[1] === "--lines")
+            run("preview", [], key);
+        else
+            run("start", args, key);
     }
 
     // Без прав: пароль команда спросит сама и только за то, что иначе не прочитать. Так ходит отчёт:
@@ -46,9 +52,49 @@ Item {
         question = "";
         asked = 0;
         result = "";
+        launch(how, args, key);
+    }
+
+    function launch(how: string, args: var, key: string) {
         // Два окна могут заполнять формы одновременно, ещё до захвата замка помощником.
-        const file = !key ? "" : name();
-        send(helper + " " + how + " " + (file ? file + " " : "") + args.map(quote).join(" "), file, key);
+        const file = key ? name() : "";
+        const command = [helper, how, file, ...args.map(quote)].filter(Boolean).join(" ");
+        if (how === "preview") {
+            request = key;
+            previewSource = command;
+            deadline.start();
+        }
+        send(command, file, key);
+    }
+
+    function previewed(out: string) {
+        if (!previewSource)
+            return;
+        deadline.stop();
+        previewSource = "";
+        let reply;
+        try {
+            reply = JSON.parse(out);
+        } catch (x) {
+            reply = null;
+        }
+        if (typeof reply?.end === "string" && reply.end)
+            finish(reply.end, false);
+        else if (typeof reply?.ask === "string" && reply.ask && /^[a-f0-9]{64}$/.test(reply.digest)) {
+            digest = reply.digest;
+            question = reply.ask;
+        } else {
+            proceed();
+        }
+    }
+
+    function proceed() {
+        const payload = request;
+        const args = ["do", "--lines"];
+        if (digest)
+            args.push("--approved", digest);
+        request = digest = "";
+        launch("start", args, payload);
     }
 
     // Обычный Codex в терминале. Просьба тоже файлом: команда с правами остаётся в журнале целиком.
@@ -94,6 +140,14 @@ Item {
     function answer(yes: bool) {
         if (!question)
             return;
+        if (digest) {
+            question = "";
+            if (yes)
+                proceed();
+            else
+                finish("По твоему решению ничего не менял.", false);
+            return;
+        }
         asked += 1;
         question = "";
         shell.connectSource(helper + " answer " + (yes ? "да" : "нет"));
@@ -110,6 +164,8 @@ Item {
 
     function finish(text: string, bad: bool) {
         joining = false;
+        deadline.stop();
+        previewSource = request = digest = "";
         poll.stop();
         busy = false;
         question = "";
@@ -175,9 +231,10 @@ Item {
             finish(end.replace("Отчёт выше, скопируй его оттуда.", "Скопируй текст ниже.") + "\n\n" + asks[0], true);
             return;
         }
-        if (done)
-            // 126 и 127: человек закрыл окно с паролем.
-            finish(fail === 126 || fail === 127 ? "Без пароля ничего не меняю." : end || plain.join("\n") || (fail ? "Не вышло." : "Готово."), fail !== 0);
+        if (done) {
+            const message = end || plain.join("\n") || (fail ? "Не вышло." : "Готово.");
+            finish(fail === 126 || fail === 127 ? "Без пароля ничего не меняю." : message, fail !== 0);
+        }
     }
 
     P5.DataSource {
@@ -185,7 +242,9 @@ Item {
         engine: "executable"
         onNewData: (source, data) => {
             disconnectSource(source);
-            if (source.startsWith(talk.helper + " start ") || source.startsWith(talk.helper + " plain ")) {
+            if (source === talk.previewSource) {
+                talk.previewed(data["exit code"] === 0 ? data.stdout : "");
+            } else if (source.startsWith(talk.helper + " start ") || source.startsWith(talk.helper + " plain ")) {
                 if (!talk.busy)
                     return;
                 if (data["exit code"] === 0)
@@ -210,7 +269,8 @@ Item {
                     talk.finish("Не удалось узнать, как идёт работа. Открой Тропо ещё раз.", true);
                     return;
                 }
-                if (initial && data.stdout && (!data.stdout.includes('{"over": true}') || data.stdout.includes('"interrupted":true'))) {
+                if (initial && data.stdout
+                        && (!data.stdout.includes('{"over": true}') || data.stdout.includes('"interrupted":true'))) {
                     talk.busy = true;
                     poll.start();
                 }
@@ -225,5 +285,11 @@ Item {
         interval: 700
         repeat: true
         onTriggered: shell.connectSource(talk.helper + " read")
+    }
+
+    Timer {
+        id: deadline
+        interval: 3000
+        onTriggered: talk.previewed("")
     }
 }

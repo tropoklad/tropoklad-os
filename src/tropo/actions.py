@@ -33,6 +33,7 @@ class Result:
     ok: bool
     out: str
     later: bool = False                        # записано, но подействует только после перезагрузки
+    reboot_safe: bool = True                   # False: после перезагрузки может пропасть драйвер или загрузка
     saved_only: bool = False                   # запись проверена, действие ещё нет
 
 
@@ -707,11 +708,12 @@ def keyring() -> Result:
 
 
 def _pacman(*args) -> Result:
+    log_start = upgrade.hook_log_start(args)
     done = sh("pacman", args[0], "--noconfirm", *args[1:], timeout=1800 if args[0] == "-S" else 7200, env=QUIET)
     if not done.ok:
         return Result(False, upgrade.explain(done.out))
-    boot_failed, warning = upgrade.hook_failures(done.out)
-    return Result(not boot_failed, warning)
+    report = upgrade.hook_failures(done.out, upgrade.hook_log_end(log_start), verify_dkms=True)
+    return Result(not report.fatal, report.warning, reboot_safe=report.reboot_safe)
 
 
 def _clean(_: Args) -> Result:

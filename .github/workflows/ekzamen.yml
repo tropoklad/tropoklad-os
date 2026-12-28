@@ -1,0 +1,35 @@
+name: Экзамен Windows
+# Проверяет сам экзамен: готовит дело, делает его командами, возвращает как было. Помощника не запускает.
+on:
+  pull_request:
+    paths: ["windows/tests/ekzamen/**", ".github/workflows/ekzamen.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ekzamen-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  proba:
+    if: ${{ !github.event.repository.private }}
+    name: Проба (${{ matrix.part }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [first, second, interruptions-first, interruptions-second]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # powershell, а не pwsh: на компьютерах людей стоит именно 5.1.
+      # Внутри run только латиница: раннер пишет шаг без BOM, и 5.1 портит русские буквы.
+      - name: Прогнать
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          if (-not (Test-Path windows/tests/ekzamen/proba.ps1)) { 'No proba.ps1 yet'; exit 0 }
+          windows/tests/ekzamen/proba.ps1 -Part ${{ matrix.part }} -TestMachine

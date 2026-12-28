@@ -283,19 +283,39 @@ class Upgrade(unittest.TestCase):
             cli.cmd_update(None)
         self.assertIn('дыру в сертификатах', ask.call_args.args[0])
 
+    def _hook_fixture(self, hooks):
+        """Формат libalpm hook.c / util.c, настоящий вывод и строки дочернего процесса отдельно."""
+        stamp = '[2026-12-28T04:00:00+0000]'
+        log = [f"{stamp} [PACMAN] Running 'pacman -Syyu'", f'{stamp} [ALPM] transaction started',
+               f'{stamp} [ALPM] transaction completed']
+        output = [':: Running post-transaction hooks...']
+        for index, (name, title, child, failed) in enumerate(hooks, 1):
+            log.append(f"{stamp} [ALPM] running '{name}'...")
+            output.append(f'({index}/{len(hooks)}) {title}...')
+            for line in child:
+                log.append(f'{stamp} [ALPM-SCRIPTLET] {line}')
+                output.append(line)
+            if failed:
+                output.append('error: command failed to execute correctly')
+        return '\n'.join(output) + '\n', '\n'.join(log) + '\n'
+
     def test_hook_and_false_mirror_explanation(self):
         from tropo import upgrade
 
-        raw = (':: Running post-transaction hooks...\n(15/26) Loading new kernel modules...\n'
-               'System has not been booted with systemd as init system (PID 1). Can\'t operate.\n'
-               'Failed to connect to system scope bus via local transport: Host is down\n'
-               'error: command failed to execute correctly\n(16/26) Rebuilding certificate stores...\n')
-        boot, text = upgrade.hook_failures(raw)
-        self.assertFalse(boot)
+        raw, log = self._hook_fixture([
+            ('30-systemd-modules-load.hook', 'Loading new kernel modules',
+             ["System has not been booted with systemd as init system (PID 1). Can't operate.",
+              'Failed to connect to system scope bus via local transport: Host is down'], True),
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False),
+        ])
+        report = upgrade.hook_failures(raw, log)
+        text = report.warning
+        self.assertFalse(report.fatal)
         self.assertIn('Loading new kernel modules', text)
         self.assertIn('Перезагрузи компьютер', text)
         self.assertNotIn('Rebuilding certificate stores', text)
-        self.assertEqual(upgrade.hook_failures('(16/26) Rebuilding certificate stores...\n'), (False, ''))
+        success, success_log = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False)])
+        self.assertEqual(upgrade.hook_failures(success, success_log), upgrade.HookReport(False))
         for line in ('Failed to connect to audit log, ignoring: Invalid argument',
                      'Failed to connect to system scope bus via local transport: Host is down',
                      'Failed to connect to system scope bus via local transport: Connection refused',
@@ -308,21 +328,26 @@ class Upgrade(unittest.TestCase):
         self.assertIn(raw, upgrade.explain(raw))
 
     def test_pacman_success_with_failed_hook(self):
-        from tropo import actions, journal
+        from tropo import actions, journal, upgrade
         from tropo.base import Done
 
-        raw = (':: Running post-transaction hooks...\n(15/26) Loading new kernel modules...\n'
-               "System has not been booted with systemd as init system (PID 1). Can't operate.\n"
-               'Failed to connect to system scope bus via local transport: Host is down\n'
-               'error: command failed to execute correctly\n(16/26) Rebuilding certificate stores...\n')
-        with patch.object(actions, 'sh', return_value=Done(0, raw)):
+        raw, log = self._hook_fixture([
+            ('30-systemd-modules-load.hook', 'Loading new kernel modules',
+             ['Failed to connect to system scope bus via local transport: Host is down'], True),
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False),
+        ])
+        with (patch.object(actions, 'sh', return_value=Done(0, raw)),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             result = actions._pacman('-Syyu')
             self.assertTrue(result.ok)
             self.assertIn('Loading new kernel modules', result.out)
             self.assertIn('Перезагрузи компьютер', result.out)
-        with patch.object(actions, 'sh', return_value=Done(0, '(16/26) Rebuilding certificate stores...\n')):
+        success, success_log = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False)])
+        with (patch.object(actions, 'sh', return_value=Done(0, success)),
+              patch.object(upgrade, 'hook_log_end', return_value=success_log)):
             self.assertEqual(actions._pacman('-Syyu').out, '')
-        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             done = self.apply()
         self.assertTrue(done.ok)
         self.assertIn('Loading new kernel modules', done.text)
@@ -335,23 +360,33 @@ class Upgrade(unittest.TestCase):
         from tropo import actions, journal, upgrade
         from tropo.base import Done
 
-        err = 'error: command failed to execute correctly\n'
-        module = '(1/3) Loading new kernel modules...\n' + err
-        for step in ('Updating linux initcpios', 'Running mkinitcpio', 'Building initramfs',
-                     'Updating GRUB bootloader', 'Updating systemd-boot'):
+        for name, step in (('90-mkinitcpio-install.hook', 'Updating linux initcpios'),
+                           ('90-mkinitcpio-install.hook', 'Running mkinitcpio'),
+                           ('90-mkinitcpio-install.hook', 'Building initramfs'),
+                           ('99-grub.hook', 'Updating GRUB bootloader'),
+                           ('95-systemd-boot.hook', 'Updating systemd-boot')):
             with self.subTest(step=step):
-                raw = module + f'(2/3) {step}...\n' + err + '(3/3) Rebuilding certificate stores...\n'
-                boot, text = upgrade.hook_failures(raw)
-                self.assertTrue(boot)
+                raw, log = self._hook_fixture([
+                    ('30-systemd-modules-load.hook', 'Loading new kernel modules', [], True),
+                    (name, step, ["==> ERROR: module not found: 'broken_driver'",
+                                  '(3/3) Rebuilding certificate stores...'], True),
+                    ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False),
+                ])
+                report = upgrade.hook_failures(raw, log)
+                text = report.warning
+                self.assertTrue(report.fatal)
                 self.assertIn(step, text)
+                self.assertIn("module not found: 'broken_driver'", text)
                 self.assertNotIn('Перезагрузи', text)
-                with patch.object(actions, 'sh', return_value=Done(0, raw)):
+                with (patch.object(actions, 'sh', return_value=Done(0, raw)),
+                      patch.object(upgrade, 'hook_log_end', return_value=log)):
                     result = actions._pacman('-Syyu')
                 self.assertFalse(result.ok)
                 self.assertIn('Образ загрузки не собрался', result.out)
-                self.assertNotIn('Вернул', result.out)  # возврат ещё не произошёл
+                self.assertNotIn('Вернул', result.out)
         self.snap.revert.reset_mock()
-        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             done = self.apply()
         self.assertFalse(done.ok)
         self.assertIn('Образ загрузки не собрался', done.text)
@@ -361,12 +396,15 @@ class Upgrade(unittest.TestCase):
         self.snap.revert.assert_called_once_with(10, 11)
 
     def test_other_hook_failure_does_not_revert_or_reboot(self):
-        from tropo import actions, journal
+        from tropo import actions, journal, upgrade
         from tropo.base import Done
 
-        raw = ('(1/2) Rebuilding certificate stores...\nerror: command failed to execute correctly\n'
-               '(2/2) Updating font cache...\n')
-        with patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]):
+        raw, log = self._hook_fixture([
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], True),
+            ('90-fontconfig.hook', 'Updating font cache', [], False),
+        ])
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log)):
             done = self.apply()
         self.assertTrue(done.ok)
         self.assertIn('Rebuilding certificate stores', done.text)
@@ -374,6 +412,654 @@ class Upgrade(unittest.TestCase):
         self.assertNotIn('Перезагрузи', done.text)
         self.assertEqual(journal.get(done.id)['status'], 'done')
         self.snap.revert.assert_not_called()
+
+    def test_dkms_failure_says_module_and_no_reboot(self):
+        from tropo import upgrade
+
+        raw, log = self._hook_fixture([
+            ('30-systemd-modules-load.hook', 'Loading new kernel modules', [], True),
+            ('70-dkms-install.hook', 'Install DKMS modules',
+             ['==> dkms install --no-depmod nvidia/580.95.05 -k 6.17.7-arch1-1',
+              'Error! Bad return status for module build on kernel: 6.17.7-arch1-1',
+              'Consult /var/lib/dkms/nvidia/580.95.05/build/make.log'], True),
+        ])
+        report = upgrade.hook_failures(raw, log)
+        text = report.warning
+        self.assertFalse(report.fatal)
+        self.assertIn('nvidia', text)
+        self.assertIn('6.17.7-arch1-1', text)
+        self.assertIn('tropo undo', text)
+        self.assertIn('Не перезагружай', text)
+        self.assertNotIn('Перезагрузи компьютер', text)
+        self.assertFalse(report.reboot_safe)
+        # Даже если старые модули ядра исчезли, итоговый отчёт engine не предлагает перезагрузку.
+        from tropo import actions
+        from tropo.base import Done
+
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log),
+              patch.object(upgrade, 'modules', side_effect=[True, False])):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertIn('Ядро обновилось', done.text)
+        self.assertIn('Не перезагружай компьютер', done.text)
+        self.assertNotIn('Перезагрузи компьютер', done.text)
+        self.snap.revert.assert_not_called()
+
+    def test_arch_dkms_zero_exit_and_status(self):
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        kern = '7.3.11-arch1-2'
+        install = f'==> dkms install --no-depmod tropo-fixture/1.0 -k {kern}'
+        broken = f"==> WARNING: `dkms install --no-depmod tropo-fixture/1.0 -k {kern}' exited 10"
+        missing = f'==> ERROR: Missing {kern} kernel headers for module tropo-fixture/1.0.'
+        depends = f'==> ERROR: Missing dependencies to install module tropo-fixture/1.0 for kernel {kern}.'
+        status = f'tropo-fixture/1.0, {kern}, x86_64: '
+        for child, actual, safe in (
+            ([install, f'Error! Bad return status for module build on kernel: {kern}', broken], Done(0, ''), False),
+            ([missing], Done(0, ''), False), ([depends], Done(0, ''), False),
+            ([install], Done(0, status + 'built'), False),
+            ([install], Done(0, status.replace(kern, '7.3.6-arch1-1') + 'installed'), False),
+            ([install], Done(0, status.replace('1.0', '1.1') + 'installed'), False),
+            ([install], Done(0, status.replace('x86_64', 'aarch64') + 'installed'), False),
+            ([install], Done(0, status + 'installed (WARNING! Diff between built and installed module!)'), False),
+            ([install], Done(124, ''), False), ([install], Done(0, status + 'installed'), True),
+        ):
+            with self.subTest(child=child, actual=actual):
+                raw, log = self._hook_fixture([
+                    ('70-dkms-install.hook', 'Install DKMS modules', child, False),
+                ])
+                self.pac.return_value = actual
+                self.pac.reset_mock()
+                result = upgrade.hook_failures(raw, log, verify_dkms=True)
+                self.pac.assert_called_once_with('dkms', 'status', timeout=30, errors=False)
+                self.assertEqual(result.reboot_safe, safe)
+                self.assertFalse(result.fatal)
+                if safe:
+                    self.assertEqual(result, upgrade.HookReport(False))
+                else:
+                    for part in ('tropo-fixture/1.0', kern, 'Не перезагружай компьютер', 'tropo undo'):
+                        self.assertIn(part, result.warning)
+        # Архивный DKMS сообщает о сбое, хотя pacman и настоящий hook вернули 0.
+        raw, log = self._hook_fixture([
+            ('70-dkms-install.hook', 'Install DKMS modules', [install, broken], False),
+        ])
+        self.pac.return_value = Done(0, '')
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log),
+              patch.object(upgrade, 'modules', side_effect=[True, False])):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.assertIn('Не перезагружай компьютер', done.text)
+        self.assertIn('tropo undo', done.text)
+        self.assertNotIn('Перезагрузи компьютер', done.text)
+        self.snap.revert.assert_not_called()
+
+    def test_dkms_status_checks_all_attempted_pairs_not_fake_hook(self):
+        from tropo import upgrade
+        from tropo.base import Done
+
+        kern = '7.3.11-arch1-2'
+        raw, log = self._hook_fixture([
+            ('69-other.hook', 'Not DKMS', [f"==> WARNING: `dkms install --no-depmod fake/1 -k {kern}' exited 10"], False),
+            ('70-dkms-install.hook', 'Install DKMS modules',
+             [f'==> dkms install --no-depmod good/1 -k {kern}', f'==> dkms install --no-depmod bad/1 -k {kern}'], False),
+        ])
+        self.pac.return_value = Done(0, f'good/1, {kern}, x86_64: installed')
+        result = upgrade.hook_failures(raw, log, verify_dkms=True)
+        self.assertFalse(result.reboot_safe)
+        self.assertIn('bad/1', result.warning)
+        self.assertNotIn('good/1', result.warning)
+        self.assertNotIn('fake/1', result.warning)
+        # Хвосты из dkms.in 3.5.2: первый у исправного модуля поверх штатного, второй значит, что стоит не то, что собрано.
+        for tail, safe in ((' (Original modules exist)', True), (' (Differences between built and installed modules)', False)):
+            self.pac.return_value = Done(0, '\n'.join(f'{m}/1, {kern}, x86_64: installed{tail}' for m in ('good', 'bad')))
+            self.assertEqual(upgrade.hook_failures(raw, log, verify_dkms=True).reboot_safe, safe, tail)
+        self.pac.reset_mock()
+        raw, log = self._hook_fixture([('70-dkms-install.hook', 'Install DKMS modules', [], False)])
+        self.assertEqual(upgrade.hook_failures(raw, log, verify_dkms=True), upgrade.HookReport(False))
+        self.pac.assert_not_called()  # например BUILD_EXCLUSIVE_KERNEL исключил все модули
+
+    def test_progress_carriage_returns_do_not_force_rollback(self):
+        from tropo import upgrade
+
+        # libalpm пишет одну строку с CR; subprocess.run(..., encoding=...) превращает CR в LF.
+        raw, log = self._hook_fixture([
+            ('69-progress.hook', 'Progress', ['\r50%\r100%'], False),
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], True),
+        ])
+        raw = raw.replace('\r', '\n')
+        report = upgrade.hook_failures(raw, log)
+        self.assertFalse(report.fatal)
+        self.assertIn('Rebuilding certificate stores', report.warning)
+        self.assertNotIn('Не удалось сверить', report.warning)
+        # CR не превращает вывод ребёнка в поддельную ошибку pacman.
+        raw, log = self._hook_fixture([
+            ('69-progress.hook', 'Progress',
+             ['\r(2/2) Updating linux initcpios...\rerror: command failed to execute correctly'], False),
+            ('90-mkinitcpio-install.hook', 'Updating linux initcpios', [], False),
+        ])
+        self.assertEqual(upgrade.hook_failures(raw.replace('\r', '\n'), log), upgrade.HookReport(False))
+
+    def test_real_arch_dkms_3_5_2_and_progress(self):
+        # Exact outputs and appended logs from the four genuine Arch pacman transactions,
+        # https://github.com/drewpratt219/tropoklad-os/actions/runs/52257583791/job/161603335435
+        # The real package's DKMS hook returns zero even after the compiler fails.
+        from tropo import upgrade
+        from tropo.base import Done
+
+        trials = (
+            ('build-fails', (
+                'loading packages...\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)         New Version  Net Change\n'
+                '\n'
+                'tropo-fixture-dkms  1-1            0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Processing package changes...\n'
+                'installing tropo-fixture-dkms...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/3) Arming ConditionNeedsUpdate...\n'
+                '(2/3) Install DKMS modules\n'
+                '==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+                'Deprecated feature: CLEAN (/usr/src/tropo-fixture-1.0/dkms.conf)\n'
+                '\n'
+                'Error! Bad return status for module build on kernel: 7.3.11-arch1-2 (x86_64)\n'
+                'Consult /var/lib/dkms/tropo-fixture/1.0/build/make.log for more information.\n'
+                "==> WARNING: `dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2' exited 10\n"
+                '(3/3) Updating linux initcpios...\n'
+                "==> Building image from preset: /etc/mkinitcpio.d/linux.preset: 'default'\n"
+                "==> Using default configuration file: '/etc/mkinitcpio.conf'\n"
+                '  -> -k /boot/vmlinuz-linux -g /boot/initramfs-linux.img\n'
+                "==> Starting build: '7.3.11-arch1-2'\n"
+                '  -> Running build hook: [base]\n'
+                '  -> Running build hook: [systemd]\n'
+                '  -> Running build hook: [autodetect]\n'
+                '==> WARNING: cannot detect type of overlayfs root filesystem\n'
+                '  -> Running build hook: [microcode]\n'
+                '  -> Running build hook: [modconf]\n'
+                '  -> Running build hook: [kms]\n'
+                '  -> Running build hook: [keyboard]\n'
+                '  -> Running build hook: [sd-vconsole]\n'
+                '==> WARNING: sd-vconsole: "/etc/vconsole.conf" not found, will use default values\n'
+                '  -> Running build hook: [block]\n'
+                '  -> Running build hook: [filesystems]\n'
+                '  -> Running build hook: [fsck]\n'
+                '==> Generating module dependencies\n'
+                "==> Creating zstd-compressed initcpio image: '/boot/initramfs-linux.img'\n"
+                '  -> Early uncompressed CPIO image generation successful\n'
+                '==> Initcpio image generation successful\n'
+            ), (
+                "[2026-12-28T08:33:39+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /tmp/"
+                "tropo-fixture-dkms-1-1-any.pkg.tar'\n"
+                '[2026-12-28T08:33:39+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:33:39+0000] [ALPM] installed tropo-fixture-dkms (1-1)\n'
+                '[2026-12-28T08:33:39+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:33:39+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:33:39+0000] [ALPM] running '70-dkms-install.hook'...\n"
+                '[2026-12-28T08:33:39+0000] [ALPM-SCRIPTLET] ==> dkms install --no-depmod tropo-fixture/1'
+                '.0 -k 7.3.11-arch1-2\n'
+                '[2026-12-28T08:33:39+0000] [ALPM-SCRIPTLET] Deprecated feature: CLEAN (/usr/src/tropo-fi'
+                'xture-1.0/dkms.conf)\n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] \n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] Error! Bad return status for module build on'
+                ' kernel: 7.3.11-arch1-2 (x86_64)\n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] Consult /var/lib/dkms/tropo-fixture/1.0/buil'
+                'd/make.log for more information.\n'
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> WARNING: `dkms install --no-depmod tropo'
+                "-fixture/1.0 -k 7.3.11-arch1-2' exited 10\n"
+                "[2026-12-28T08:33:40+0000] [ALPM] running '90-mkinitcpio-install.hook'...\n"
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> Building image from preset: /etc/mkinitc'
+                "pio.d/linux.preset: 'default'\n"
+                "[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> Using default configuration file: '/etc/"
+                "mkinitcpio.conf'\n"
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET]   -> -k /boot/vmlinuz-linux -g /boot/initram'
+                'fs-linux.img\n'
+                "[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+                '[2026-12-28T08:33:40+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+                '[2026-12-28T08:33:41+0000] [ALPM-SCRIPTLET]   -> Running build hook: [systemd]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [autodetect]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET] ==> WARNING: cannot detect type of overlayfs'
+                ' root filesystem\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [microcode]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [modconf]\n'
+                '[2026-12-28T08:33:42+0000] [ALPM-SCRIPTLET]   -> Running build hook: [kms]\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET]   -> Running build hook: [keyboard]\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET]   -> Running build hook: [sd-vconsole]\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET] ==> WARNING: sd-vconsole: "/etc/vconsole.con'
+                'f" not found, will use default values\n'
+                '[2026-12-28T08:33:44+0000] [ALPM-SCRIPTLET]   -> Running build hook: [block]\n'
+                '[2026-12-28T08:33:45+0000] [ALPM-SCRIPTLET]   -> Running build hook: [filesystems]\n'
+                '[2026-12-28T08:33:46+0000] [ALPM-SCRIPTLET]   -> Running build hook: [fsck]\n'
+                '[2026-12-28T08:33:46+0000] [ALPM-SCRIPTLET] ==> Generating module dependencies\n'
+                '[2026-12-28T08:33:46+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image:'
+                " '/boot/initramfs-linux.img'\n"
+                '[2026-12-28T08:33:47+0000] [ALPM-SCRIPTLET]   -> Early uncompressed CPIO image generatio'
+                'n successful\n'
+                '[2026-12-28T08:33:47+0000] [ALPM-SCRIPTLET] ==> Initcpio image generation successful\n'
+            ), 'tropo-fixture/1.0: added\n', False),
+            ('headers-missing', (
+                'warning: linux-7.3.11.arch1-2 is up to date -- reinstalling\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)  Old Version     New Version     Net Change\n'
+                '\n'
+                'core/linux   7.3.11.arch1-2  7.3.11.arch1-2    0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  151.80 MiB\n'
+                'Net Upgrade Size:        0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Running pre-transaction hooks...\n'
+                '(1/1) Remove upgraded DKMS modules\n'
+                ':: Processing package changes...\n'
+                'reinstalling linux...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/4) Arming ConditionNeedsUpdate...\n'
+                '(2/4) Updating module dependencies...\n'
+                '(3/4) Install DKMS modules\n'
+                '==> ERROR: Missing 7.3.11-arch1-2 kernel headers for module tropo-fixture/1.0.\n'
+                '(4/4) Updating linux initcpios...\n'
+                "==> Building image from preset: /etc/mkinitcpio.d/linux.preset: 'default'\n"
+                "==> Using default configuration file: '/etc/mkinitcpio.conf'\n"
+                '  -> -k /boot/vmlinuz-linux -g /boot/initramfs-linux.img\n'
+                "==> Starting build: '7.3.11-arch1-2'\n"
+                '  -> Running build hook: [base]\n'
+                '  -> Running build hook: [systemd]\n'
+                '  -> Running build hook: [autodetect]\n'
+                '==> WARNING: cannot detect type of overlayfs root filesystem\n'
+                '  -> Running build hook: [microcode]\n'
+                '  -> Running build hook: [modconf]\n'
+                '  -> Running build hook: [kms]\n'
+                '  -> Running build hook: [keyboard]\n'
+                '  -> Running build hook: [sd-vconsole]\n'
+                '==> WARNING: sd-vconsole: "/etc/vconsole.conf" not found, will use default values\n'
+                '  -> Running build hook: [block]\n'
+                '  -> Running build hook: [filesystems]\n'
+                '  -> Running build hook: [fsck]\n'
+                '==> Generating module dependencies\n'
+                "==> Creating zstd-compressed initcpio image: '/boot/initramfs-linux.img'\n"
+                '  -> Early uncompressed CPIO image generation successful\n'
+                '==> Initcpio image generation successful\n'
+            ), (
+                "[2026-12-28T08:33:50+0000] [PACMAN] Running 'pacman -S --noconfirm --noprogressbar linux"
+                "'\n"
+                "[2026-12-28T08:33:50+0000] [ALPM] running '70-dkms-upgrade.hook'...\n"
+                '[2026-12-28T08:33:50+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:33:52+0000] [ALPM] reinstalled linux (7.3.11.arch1-2)\n'
+                '[2026-12-28T08:33:52+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:33:53+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:33:53+0000] [ALPM] running '60-depmod.hook'...\n"
+                "[2026-12-28T08:33:54+0000] [ALPM] running '70-dkms-install.hook'...\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> ERROR: Missing 7.3.11-arch1-2 kernel hea'
+                'ders for module tropo-fixture/1.0.\n'
+                "[2026-12-28T08:33:54+0000] [ALPM] running '90-mkinitcpio-install.hook'...\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> Building image from preset: /etc/mkinitc'
+                "pio.d/linux.preset: 'default'\n"
+                "[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> Using default configuration file: '/etc/"
+                "mkinitcpio.conf'\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET]   -> -k /boot/vmlinuz-linux -g /boot/initram'
+                'fs-linux.img\n'
+                "[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+                '[2026-12-28T08:33:54+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+                '[2026-12-28T08:33:55+0000] [ALPM-SCRIPTLET]   -> Running build hook: [systemd]\n'
+                '[2026-12-28T08:33:56+0000] [ALPM-SCRIPTLET]   -> Running build hook: [autodetect]\n'
+                '[2026-12-28T08:33:56+0000] [ALPM-SCRIPTLET] ==> WARNING: cannot detect type of overlayfs'
+                ' root filesystem\n'
+                '[2026-12-28T08:33:56+0000] [ALPM-SCRIPTLET]   -> Running build hook: [microcode]\n'
+                '[2026-12-28T08:33:57+0000] [ALPM-SCRIPTLET]   -> Running build hook: [modconf]\n'
+                '[2026-12-28T08:33:57+0000] [ALPM-SCRIPTLET]   -> Running build hook: [kms]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [keyboard]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [sd-vconsole]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET] ==> WARNING: sd-vconsole: "/etc/vconsole.con'
+                'f" not found, will use default values\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [block]\n'
+                '[2026-12-28T08:33:58+0000] [ALPM-SCRIPTLET]   -> Running build hook: [filesystems]\n'
+                '[2026-12-28T08:33:59+0000] [ALPM-SCRIPTLET]   -> Running build hook: [fsck]\n'
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET] ==> Generating module dependencies\n'
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image:'
+                " '/boot/initramfs-linux.img'\n"
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET]   -> Early uncompressed CPIO image generatio'
+                'n successful\n'
+                '[2026-12-28T08:34:00+0000] [ALPM-SCRIPTLET] ==> Initcpio image generation successful\n'
+            ), 'tropo-fixture/1.0: added\n', False),
+            ('build-good', (
+                'loading packages...\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)         New Version  Net Change\n'
+                '\n'
+                'tropo-fixture-dkms  2-1            0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Processing package changes...\n'
+                'installing tropo-fixture-dkms...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/3) Arming ConditionNeedsUpdate...\n'
+                '(2/3) Install DKMS modules\n'
+                '==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+                'Deprecated feature: CLEAN (/usr/src/tropo-fixture-1.0/dkms.conf)\n'
+                '==> depmod 7.3.11-arch1-2\n'
+                '(3/3) Updating linux initcpios...\n'
+                "==> Building image from preset: /etc/mkinitcpio.d/linux.preset: 'default'\n"
+                "==> Using default configuration file: '/etc/mkinitcpio.conf'\n"
+                '  -> -k /boot/vmlinuz-linux -g /boot/initramfs-linux.img\n'
+                "==> Starting build: '7.3.11-arch1-2'\n"
+                '  -> Running build hook: [base]\n'
+                '  -> Running build hook: [systemd]\n'
+                '  -> Running build hook: [autodetect]\n'
+                '==> WARNING: cannot detect type of overlayfs root filesystem\n'
+                '  -> Running build hook: [microcode]\n'
+                '  -> Running build hook: [modconf]\n'
+                '  -> Running build hook: [kms]\n'
+                '  -> Running build hook: [keyboard]\n'
+                '  -> Running build hook: [sd-vconsole]\n'
+                '==> WARNING: sd-vconsole: "/etc/vconsole.conf" not found, will use default values\n'
+                '  -> Running build hook: [block]\n'
+                '  -> Running build hook: [filesystems]\n'
+                '  -> Running build hook: [fsck]\n'
+                '==> Generating module dependencies\n'
+                "==> Creating zstd-compressed initcpio image: '/boot/initramfs-linux.img'\n"
+                '  -> Early uncompressed CPIO image generation successful\n'
+                '==> Initcpio image generation successful\n'
+            ), (
+                "[2026-12-28T08:34:13+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /tmp/"
+                "tropo-fixture-dkms-2-1-any.pkg.tar'\n"
+                '[2026-12-28T08:34:13+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:34:13+0000] [ALPM] installed tropo-fixture-dkms (2-1)\n'
+                '[2026-12-28T08:34:13+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:34:13+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:34:13+0000] [ALPM] running '70-dkms-install.hook'...\n"
+                '[2026-12-28T08:34:13+0000] [ALPM-SCRIPTLET] ==> dkms install --no-depmod tropo-fixture/1'
+                '.0 -k 7.3.11-arch1-2\n'
+                '[2026-12-28T08:34:13+0000] [ALPM-SCRIPTLET] Deprecated feature: CLEAN (/usr/src/tropo-fi'
+                'xture-1.0/dkms.conf)\n'
+                '[2026-12-28T08:34:16+0000] [ALPM-SCRIPTLET] ==> depmod 7.3.11-arch1-2\n'
+                "[2026-12-28T08:34:17+0000] [ALPM] running '90-mkinitcpio-install.hook'...\n"
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET] ==> Building image from preset: /etc/mkinitc'
+                "pio.d/linux.preset: 'default'\n"
+                "[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET] ==> Using default configuration file: '/etc/"
+                "mkinitcpio.conf'\n"
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET]   -> -k /boot/vmlinuz-linux -g /boot/initram'
+                'fs-linux.img\n'
+                "[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+                '[2026-12-28T08:34:17+0000] [ALPM-SCRIPTLET]   -> Running build hook: [systemd]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [autodetect]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET] ==> WARNING: cannot detect type of overlayfs'
+                ' root filesystem\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [microcode]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [modconf]\n'
+                '[2026-12-28T08:34:19+0000] [ALPM-SCRIPTLET]   -> Running build hook: [kms]\n'
+                '[2026-12-28T08:34:20+0000] [ALPM-SCRIPTLET]   -> Running build hook: [keyboard]\n'
+                '[2026-12-28T08:34:20+0000] [ALPM-SCRIPTLET]   -> Running build hook: [sd-vconsole]\n'
+                '[2026-12-28T08:34:20+0000] [ALPM-SCRIPTLET] ==> WARNING: sd-vconsole: "/etc/vconsole.con'
+                'f" not found, will use default values\n'
+                '[2026-12-28T08:34:21+0000] [ALPM-SCRIPTLET]   -> Running build hook: [block]\n'
+                '[2026-12-28T08:34:22+0000] [ALPM-SCRIPTLET]   -> Running build hook: [filesystems]\n'
+                '[2026-12-28T08:34:22+0000] [ALPM-SCRIPTLET]   -> Running build hook: [fsck]\n'
+                '[2026-12-28T08:34:23+0000] [ALPM-SCRIPTLET] ==> Generating module dependencies\n'
+                '[2026-12-28T08:34:23+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image:'
+                " '/boot/initramfs-linux.img'\n"
+                '[2026-12-28T08:34:23+0000] [ALPM-SCRIPTLET]   -> Early uncompressed CPIO image generatio'
+                'n successful\n'
+                '[2026-12-28T08:34:24+0000] [ALPM-SCRIPTLET] ==> Initcpio image generation successful\n'
+            ), 'tropo-fixture/1.0, 7.3.11-arch1-2, x86_64: installed\n', True),
+            ('progress', (
+                'loading packages...\n'
+                'resolving dependencies...\n'
+                'looking for conflicting packages...\n'
+                '\n'
+                'Package (1)             New Version  Net Change\n'
+                '\n'
+                'tropo-fixture-progress  1-1            0.00 MiB\n'
+                '\n'
+                'Total Installed Size:  0.00 MiB\n'
+                '\n'
+                ':: Proceed with installation? [Y/n] \n'
+                'checking keyring...\n'
+                'checking package integrity...\n'
+                'loading package files...\n'
+                'checking for file conflicts...\n'
+                ':: Processing package changes...\n'
+                'installing tropo-fixture-progress...\n'
+                ':: Running post-transaction hooks...\n'
+                '(1/3) Arming ConditionNeedsUpdate...\n'
+                '(2/3) Progress probe\n'
+                '\n'
+                '50%\n'
+                '100%\n'
+                '(3/3) Ordinary probe fails\n'
+                'error: command failed to execute correctly\n'
+            ), (
+                "[2026-12-28T08:34:24+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /tmp/"
+                "tropo-fixture-progress-1-1-any.pkg.tar'\n"
+                '[2026-12-28T08:34:24+0000] [ALPM] transaction started\n'
+                '[2026-12-28T08:34:24+0000] [ALPM] installed tropo-fixture-progress (1-1)\n'
+                '[2026-12-28T08:34:24+0000] [ALPM] transaction completed\n'
+                "[2026-12-28T08:34:24+0000] [ALPM] running '35-systemd-update.hook'...\n"
+                "[2026-12-28T08:34:24+0000] [ALPM] running '91-tropo-progress.hook'...\n"
+                '[2026-12-28T08:34:24+0000] [ALPM-SCRIPTLET] \r'
+                '50%\r'
+                '100%\n'
+                "[2026-12-28T08:34:24+0000] [ALPM] running '92-tropo-fail.hook'...\n"
+            ), 'tropo-fixture/1.0, 7.3.11-arch1-2, x86_64: installed\n', True),
+        )
+        for name, output, log, status, safe in trials:
+            with self.subTest(name=name), patch.object(upgrade.os, 'uname', return_value=Mock(machine='x86_64')):
+                self.pac.return_value = Done(0, status)
+                result = upgrade.hook_failures(output, log, verify_dkms=True)
+                self.assertFalse(result.fatal)
+                self.assertEqual(result.reboot_safe, safe)
+                if not safe:
+                    self.assertIn('tropo-fixture/1.0', result.warning)
+                    self.assertIn('7.3.11-arch1-2', result.warning)
+                    self.assertIn('Не перезагружай компьютер', result.warning)
+                    self.assertIn('tropo undo', result.warning)
+                elif name == 'progress':
+                    self.assertIn('Ordinary probe fails', result.warning)
+                    self.assertNotIn('Не удалось сверить', result.warning)
+                else:
+                    self.assertEqual(result, upgrade.HookReport(False))
+
+    def test_fake_header_and_error_in_child_are_data(self):
+        from tropo import upgrade
+
+        raw, log = self._hook_fixture([
+            ('70-ordinary.hook', 'Some harmless hook',
+             ['(2/2) Updating linux initcpios...', 'error: command failed to execute correctly'], False),
+            ('90-mkinitcpio-install.hook', 'Updating linux initcpios', [], False),
+        ])
+        self.assertEqual(upgrade.hook_failures(raw, log), upgrade.HookReport(False))
+        raw, log = self._hook_fixture([
+            ('70-ordinary.hook', 'Some harmless hook', ['(2/2) Updating linux initcpios...'], True),
+            ('90-mkinitcpio-install.hook', 'Updating linux initcpios', [], False),
+        ])
+        result = upgrade.hook_failures(raw, log)
+        self.assertFalse(result.fatal)
+        self.assertIn('Some harmless hook', result.warning)
+        self.assertNotIn('Updating linux initcpios', result.warning)
+        # Если журнал утрачен, нельзя выдавать ложный успех и предлагать перезагрузку.
+        self.assertTrue(upgrade.hook_failures(raw, '').fatal)
+        self.assertNotIn('Перезагрузи компьютер', upgrade.hook_failures(raw, '').warning)
+
+    def test_unavailable_log_without_error_does_not_revert(self):
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        raw, log = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], False)])
+        for missing in ('', log.replace('80-ca-certificates.hook', 'other.hook').replace(
+                '[ALPM] transaction completed', '[ALPM] transaction failed')):
+            with self.subTest(log=missing):
+                result = upgrade.hook_failures(raw, missing)
+                self.assertFalse(result.fatal)
+                self.assertIn('Не удалось сверить', result.warning)
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value='')):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertIn('Не удалось сверить', done.text)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.snap.revert.assert_not_called()
+
+    def test_unavailable_log_with_error_reverts(self):
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        raw, _ = self._hook_fixture([('80-ca-certificates.hook', 'Rebuilding certificate stores', [], True)])
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value='')):
+            done = self.apply()
+        self.assertFalse(done.ok)
+        self.assertIn('Не удалось определить', done.text)
+        self.assertEqual(journal.get(done.id)['status'], 'reverted')
+        self.snap.revert.assert_called_once_with(10, 11)
+
+    def test_real_pacman_hook_output(self):
+        # Не сочинённый вывод: https://github.com/drewpratt219/tropoklad-os/actions/runs/52228698144/job/161511265909
+        # Rootless Arch container, настоящий pacman -U, оба кода 0. Dummy package запускает
+        # настоящий mkinitcpio с отсутствующим модулем, DKMS без исходников и безобидный hook-имитатор.
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        boot_out = (
+            ':: Running post-transaction hooks...\n'
+            '(1/4) Arming ConditionNeedsUpdate...\n'
+            '(2/4) Updating linux initcpios...\n'
+            "==> Starting build: '7.3.11-arch1-2'\n"
+            '  -> Running build hook: [base]\n'
+            "==> ERROR: module not found: 'tropo_fixture_missing_module'\n"
+            '==> WARNING: No modules were added to the image. This is probably not what you want.\n'
+            "==> Creating zstd-compressed initcpio image: '/tmp/tropo-probe.img'\n"
+            '==> WARNING: errors were encountered during the build. The image may not be complete.\n'
+            '(3/4) Rebuilding certificate stores...\n'
+            'error: command failed to execute correctly\n'
+            '(3/4) Harmless hook prints similar text...\n'
+            '(3/4) Updating linux initcpios...\n'
+            'error: command failed to execute correctly\n'
+            '(4/4) Ordinary hook fails...\n'
+            'error: command failed to execute correctly\n'
+        )
+        boot_log = (
+            "[2026-12-28T05:04:36+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /t"
+            "mp/tropo-probe-boot-1-1-any.pkg.tar'\n"
+            '[2026-12-28T05:04:36+0000] [ALPM] transaction started\n'
+            '[2026-12-28T05:04:36+0000] [ALPM] installed tropo-probe-boot (1-1)\n'
+            '[2026-12-28T05:04:37+0000] [ALPM] transaction completed\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '35-systemd-update.hook'...\n"
+            "[2026-12-28T05:04:37+0000] [ALPM] running '91-tropo-probe-mk.hook'...\n"
+            "[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> Starting build: '7.3.11-arch1-2'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET]   -> Running build hook: [base]\n'
+            "[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> ERROR: module not found: 'tropo_fixture_missing_module'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> WARNING: No modules were added to the'
+            ' image. This is probably not what you want.\n'
+            "[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> Creating zstd-compressed initcpio image: '/tmp/tropo-probe.img'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> WARNING: errors were encountered duri'
+            'ng the build. The image may not be complete.\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] (3/4) Rebuilding certificate stores...\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '92-tropo-probe-fake.hook'...\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] (3/4) Updating linux initcpios...\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] error: command failed to execute correctly\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '93-tropo-probe-ordinary.hook'...\n"
+        )
+        dkms_out = (
+            ':: Running post-transaction hooks...\n'
+            '(1/2) Arming ConditionNeedsUpdate...\n'
+            '(2/2) Install DKMS modules...\n'
+            '==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+            '\n'
+            'Error! Could not find module source directory.\n'
+            'Directory: /usr/src/tropo-fixture-1.0 does not exist.\n'
+            'error: command failed to execute correctly\n'
+        )
+        dkms_log = (
+            "[2026-12-28T05:04:37+0000] [PACMAN] Running 'pacman -U --noconfirm --noprogressbar /t"
+            "mp/tropo-probe-dkms-1-1-any.pkg.tar'\n"
+            '[2026-12-28T05:04:37+0000] [ALPM] transaction started\n'
+            '[2026-12-28T05:04:37+0000] [ALPM] installed tropo-probe-dkms (1-1)\n'
+            '[2026-12-28T05:04:37+0000] [ALPM] transaction completed\n'
+            "[2026-12-28T05:04:37+0000] [ALPM] running '35-systemd-update.hook'...\n"
+            "[2026-12-28T05:04:37+0000] [ALPM] running '91-tropo-probe-dkms.hook'...\n"
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] ==> dkms install --no-depmod tropo-fixture/1.0 -k 7.3.11-arch1-2\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] \n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] Error! Could not find module source directory.\n'
+            '[2026-12-28T05:04:37+0000] [ALPM-SCRIPTLET] Directory: /usr/src/tropo-fixture-1.0 does not exist.\n'
+        )
+
+        boot = upgrade.hook_failures(boot_out, boot_log)
+        self.assertTrue(boot.fatal)
+        self.assertFalse(boot.reboot_safe)
+        self.assertIn("module not found: 'tropo_fixture_missing_module'", boot.warning)
+        self.assertIn('Тропо сам не правит загрузочные настройки', boot.warning)
+        self.assertNotIn('write_config', boot.warning)
+        self.assertIn('Ordinary hook fails', boot.warning)
+        self.assertNotIn('Rebuilding certificate stores', boot.warning)
+        self.assertNotIn('Harmless hook', boot.warning)
+        self.assertNotIn('Перезагрузи компьютер', boot.warning)
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, boot_out)]),
+              patch.object(upgrade, 'hook_log_end', return_value=boot_log)):
+            done = self.apply()
+        self.assertFalse(done.ok)
+        self.assertEqual(journal.get(done.id)['status'], 'reverted')
+        self.snap.revert.assert_called_once_with(10, 11)
+        self.assertIn('Вернул файлы как были', done.text)
+        self.assertIn('tropo_fixture_missing_module', done.text)
+
+        dkms = upgrade.hook_failures(dkms_out, dkms_log)
+        self.assertFalse(dkms.fatal)
+        self.assertFalse(dkms.reboot_safe)
+        for word in ('tropo-fixture', '7.3.11-arch1-2', 'Could not find module source directory',
+                     'Не перезагружай компьютер', 'tropo undo'):
+            self.assertIn(word, dkms.warning)
+        self.snap.revert.reset_mock()
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, dkms_out)]),
+              patch.object(upgrade, 'hook_log_end', return_value=dkms_log),
+              patch.object(upgrade, 'modules', side_effect=[True, False])):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.assertNotIn('Перезагрузи компьютер', done.text)
+        self.assertIn('tropo undo', done.text)
+        self.snap.revert.assert_not_called()
+
+    def test_log_cursor_ignores_old_entries_and_rotation(self):
+        from tropo import upgrade
+        from tropo.base import Done
+
+        path = self.root / 'pacman.log'
+        path.write_text('old\n')
+        self.pac.return_value = Done(0, str(path) + '\n')
+        start = upgrade.hook_log_start(('-Syyu', '--config', '/tmp/other.conf'))
+        self.pac.assert_called_once_with('pacman-conf', '--config', '/tmp/other.conf', 'LogFile', errors=False)
+        with path.open('a') as file:
+            file.write('new\n')
+        self.assertEqual(upgrade.hook_log_end(start), 'new\n')
+        path.rename(self.root / 'old.log')
+        path.write_text('rotated\n')
+        self.assertEqual(upgrade.hook_log_end(start), '')
 
     def test_service_fell_while_files_were_replaced(self):
         """Служба упёрлась в предел запусков, пока pacman менял её файлы: поднимаем. Не поднялась, значит сломана."""

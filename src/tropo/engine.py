@@ -131,6 +131,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
     bad: list[str] = []
     later = False
     saved_only = False
+    reboot_safe = True
     try:
         if big:
             snap.way_back(pre)
@@ -161,6 +162,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
             out.append(r.out)
             later |= r.later
             saved_only |= r.saved_only
+            reboot_safe &= r.reboot_safe
             if not r.ok:
                 bad.append(f"не вышло {describe(name, args)}")
                 break
@@ -173,7 +175,7 @@ def apply(steps: list[Step], goal: str, why: str, by: str, *, plan=None) -> Outc
                 after = _revive(before, after)
             bad = health.worse(before, after)
             if updating and not bad:
-                out.append(upgrade.changes(previous, modules))
+                out.append(upgrade.changes(previous, modules, reboot_safe=reboot_safe))
     except (OSError, ValueError, Refused, TropoError) as e:
         bad.append(f"ошибка: {e}")
     except KeyboardInterrupt:

@@ -46,7 +46,7 @@ move-read|move-stop)
         tail -n 1 "$dir/move-$2" 2>/dev/null
     fi
     ;;
-start|plain)
+preview|start|plain)
     mode=$1
     shift
     input=legacy
@@ -57,6 +57,10 @@ start|plain)
         rm -f "$dir/$1" || exit 2
         shift
         input="file"
+    fi
+    if [[ $mode == preview ]]; then             # До согласия окно не занимает канал разговора.
+        [[ $input == file ]] || exit 2
+        exec timeout -s KILL 3 /usr/bin/tropo "do" --preview <&4
     fi
     exec 8>"$dir/init" || exit 2
     flock 8 || exit 2

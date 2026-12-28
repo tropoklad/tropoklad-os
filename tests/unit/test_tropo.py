@@ -1273,7 +1273,7 @@ class Wish(Base):
         ran = []
         self.patch(os, "execvp", lambda name, args: (ran.append(args), sys.exit(0)))
         heard = []
-        self.patch(cli.agent, "request", lambda goal, screen: (heard.append(goal), cli.agent.Report(goal, "ок"))[1])
+        self.patch(cli.agent, "request", lambda goal, screen, **_: (heard.append(goal), cli.agent.Report(goal, "ок"))[1])
         try:
             with redirect_stdout(io.StringIO()):
                 code = cli.main(command)

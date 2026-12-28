@@ -279,13 +279,27 @@ def _progress(screen: agent.Screen, lines: bool):
 
 
 def cmd_do(a: argparse.Namespace) -> None:
+    if a.preview:
+        goal = _phrase(sys.stdin.readline())
+        problem = known.local(goal)[0] if goal.strip() and not known.undoing(goal) else None
+        if not problem:
+            reply = {"unknown": True}
+        elif not problem.steps:
+            reply = {"end": problem.text}
+        else:
+            question, digest = agent.proposal(problem, goal)
+            reply = {"ask": question, "digest": digest}
+        print(json.dumps(reply, ensure_ascii=False))
+        return
+    if a.approved and (not a.lines or os.geteuid() != 0):
+        raise TropoError("Подтверждение принимает только окно после ввода пароля.")
     goal = wish(a, "do", a.goal)
     if goal is None:
         return
     screen = lines_screen(True) if a.lines else agent.Screen(ask=yes)
     token = upgrade.progress.set(_progress(screen, a.lines))
     try:
-        r = agent.request(goal, screen)
+        r = agent.request(goal, screen, approved=a.approved)
     finally:
         upgrade.progress.reset(token)
     if a.lines:
@@ -917,6 +931,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true", help="для окна и скриптов")
     s = add("do", cmd_do, "сделать словами: tropo do «поставь vlc»")
     s.add_argument("goal", nargs="*")
+    window = s.add_mutually_exclusive_group()
+    window.add_argument("--preview", action="store_true", help=argparse.SUPPRESS)
+    window.add_argument("--approved", default="", help=argparse.SUPPRESS)
     s.add_argument("--lines", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--request-file", help=argparse.SUPPRESS)
     s = add("fix", cmd_fix, "починить, что сломалось, прямо сейчас")

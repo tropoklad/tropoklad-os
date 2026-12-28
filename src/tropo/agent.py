@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -366,27 +367,42 @@ def _step(action: str, args: dict[str, str], why: str, report: Report, screen: S
     return f"It did not work and was put back: {done.text}"
 
 
-def repair(p: known.Problem, goal: str, screen: Screen, by: str, auto: bool = False, *,
-           offer_without_snapshot: bool = False) -> Report:
+def proposal(p: known.Problem, goal: str) -> tuple[str, str]:
+    question = _reason(p) + _suggestion(p)
+    if actions.steam_plan(p.steps):
+        from . import upgrade
+
+        question += "\n" + upgrade.news(upgrade.last_update())
+    # Разные параметры шага могут выглядеть одинаково в окне.
+    data = json.dumps([goal, question, p.steps], sort_keys=True)
+    return question, hashlib.sha256(data.encode()).hexdigest()
+
+
+def _reason(p):
     text = p.text[0].upper() + p.text[1:] if p.text[:1] >= "а" else p.text       # имя службы с маленькой и остаётся
-    report = Report(goal, text + ". ")
+    return text + ". "
+
+
+def _suggestion(p):
+    kept = stays(p.steps)
+    return f"Предлагаю {p.describe()}" + (f". {kept.capitalize()}" if kept else "")
+
+
+def repair(p: known.Problem, goal: str, screen: Screen, by: str, auto: bool = False, *,
+           offer_without_snapshot: bool = False, approved: str = "") -> Report:
+    report = Report(goal, _reason(p))
     steps = list(p.steps)
     title = p.describe()
-    kept = f". {stays(steps).capitalize()}" if stays(steps) else ""
     try:
         if screen.ask is not None:
-            question = f"{text}. Предлагаю {title}{kept}"
-            if actions.steam_plan(steps):
-                from . import upgrade
-
-                question += "\n" + upgrade.news(upgrade.last_update())
-            if not screen.ask(question):
+            question, digest = proposal(p, goal)
+            if approved != digest and not screen.ask(question):
                 report.summary += "По твоему решению ничего не менял."
                 return report
         elif not auto or not all(ALL[n].auto for n, _ in steps):
             cid = engine.offer(steps, goal[:200], p.text, by)
             report.offers.append(cid)
-            report.summary += f"Предлагаю {title}{kept}. Подтвердить: sudo tropo yes {cid}"
+            report.summary += f"{_suggestion(p)}. Подтвердить: sudo tropo yes {cid}"
             return report
         try:
             done = engine.apply(steps, goal[:200], p.text, by)
@@ -433,14 +449,16 @@ def undo_last(goal: str, screen: Screen) -> Report:
     return Report(goal, f"Отменил: {title}.", answered=True)
 
 
-def request(goal: str, screen: Screen) -> Report:
-    if known.undoing(goal):
+def request(goal: str, screen: Screen, *, approved: str = "") -> Report:
+    if not approved and known.undoing(goal):
         return undo_last(goal, screen)
     problem, found = known.local(goal, full=True)
     if problem:
         if not problem.steps:
             return Report(goal, problem.text, answered=True)
-        report = repair(problem, goal, screen, "человек")
+        report = repair(problem, goal, screen, "человек", approved=approved)
+    elif approved:
+        return Report(goal, "При повторной проверке поломка не подтвердилась. Ничего не менял.", answered=True)
     else:
         try:
             report = strong(goal, screen, "Codex") or run(goal, screen, "человек", findings=tuple(found))

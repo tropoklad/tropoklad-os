@@ -3,7 +3,7 @@
 > ### [Читать по-русски → README.ru.md](README.ru.md)
 > Полное описание системы и Tropo.exe на русском.
 
-**Tropoklad OS is a free Linux distribution based on Arch Linux with a built-in assistant, Tropo, that repairs the system and installs software from plain-language requests and takes a snapshot before every change, so the change can be undone.** Common faults are found by ordinary code, without an AI model. A model is optional and can run on your own computer.
+**Tropoklad OS is a free Linux distribution based on Arch Linux with a built-in assistant, Tropo, that repairs the system and installs software from plain-language requests and takes a snapshot before it repairs, installs or updates, so the change can be undone.** Common faults are found by ordinary code, without an AI model. A model is optional and can run on your own computer.
 
 The name comes from the Russian word тропоклад, built from *тропа* (trail) and *прокладывать* (to lay a path): someone who makes a path where there was none.
 
@@ -22,7 +22,7 @@ The name comes from the Russian word тропоклад, built from *тропа*
 | Disk | 25 GB minimum, 60 GB or more comfortable. Erased completely |
 | Languages | Russian: installer, interface, assistant, voice input |
 | AI models | none required. Local: `qwen3.5:0.8b` to `qwen3.8:27b` through Ollama. Cloud: any OpenAI-compatible service, or Codex, with your own key |
-| Offline | fault detection, service repairs, undo, voice input and the local model work without internet. Installation, new packages and updates need it |
+| Offline | fault detection, service repairs, undo, voice input and an already downloaded local model work without internet. Installation, new packages and updates need it |
 
 There is also a separate program for Windows 10 and 11, a single file called `Tropo.exe`. It is [described below](#tropo-for-windows-10-and-11).
 
@@ -47,7 +47,7 @@ One English command already works in the window and in the terminal: `install vl
 | | |
 |---|---|
 | ![Tropo window with a trail of past changes: print service enabled, vlc installed, sound turned on, and a button to undo a step](docs/img/tropo.jpg) | ![Tropo at work: a calculator is open on its own small monitor, with a green cursor and the word "done"](docs/img/ruki.jpg) |
-| The Tropo window keeps the whole history. "Отменить этот шаг" means "undo this step" | Tropo tests programs on its own small screen, without network access or your files |
+| The Tropo window keeps the whole history. "Отменить этот шаг" means "undo this step" | Tropo tests programs on its own small screen, without network access or your files. With an AI key, the text and pictures of that screen go to the AI service |
 
 ## How do you undo a change?
 
@@ -57,9 +57,9 @@ sudo tropo undo 12      undo change number 12
 sudo tropo rollback     return the whole system to a snapshot, then reboot
 ```
 
-Tropo compares the system before and after each change: failed services, network, DNS, package dependencies, free space. If something got worse, it puts the files back by itself. If the system does not boot, pick **Tropoklad OS snapshots** in the boot menu, enter any snapshot and run `sudo tropo rollback` with its number.
+Tropo compares the system before and after each change: failed services, network, DNS, package dependencies, free space. If something got worse, it puts the files back by itself. If the system does not boot, pick **Tropoklad OS snapshots** in the boot menu, enter a snapshot from before the problem and run `sudo tropo rollback` with its number.
 
-Undo has limits. Home folders, AI models and logs are not part of the snapshots, so a rollback neither restores nor damages them. A cleaned package cache does not come back. Snapshots live on the same disk, so keep a separate backup of important files.
+Undo has limits. Home folders, AI models and logs are not part of the snapshots, so a rollback neither restores nor damages them. A cleaned package cache does not come back. `tropo get` installs a project with plain `pacman`, and `tropo undo` does not cover it. Snapshots live on the same disk, so keep a separate backup of important files.
 
 ## Is it safe to let an AI agent repair Linux?
 
@@ -102,7 +102,7 @@ Everything except our own packages comes from the official Arch repositories and
 
 ## Tropo for Windows 10 and 11
 
-`Tropo.exe` is one file with nothing to install. You describe a problem, it looks, suggests one step and waits for a yes. "Undo" reverts the last step in Windows itself, except for deleted temporary files. If it does not understand a phrase, it can ask a third-party AI model through our server, with your permission and without a key. It also speaks Russian and has not been tested on a Windows in another language.
+`Tropo.exe` is one file with nothing to install. You describe a problem, it looks, suggests one step and waits for a yes. "Undo" reverts the last step in Windows itself, except for deleted temporary files. If it does not understand a phrase, it can ask a third-party AI model through our server, with your permission and without a key. `позови малыша` ("call the character") puts Tropo in the corner of the screen. It also speaks Russian and has not been tested on a Windows in another language.
 
 Download: [release tropo-windows-0.2.1](../../releases/tag/tropo-windows-0.2.1). How to verify the file, what it can and cannot do: [Tropo for Windows](windows/terminal/README.en.md).
 
@@ -116,7 +116,7 @@ Not ready:
 - **Repair by the local model.** It downloads and starts. With 4 GB of RAM it only answers questions. Repair with the larger models has not been tested yet.
 - **Installation next to Windows, and disk encryption.** Not available.
 - **Secure Boot.** Not supported, turn it off.
-- **Finds.** A desktop list of free AI services, still in development.
+- **Finds.** A desktop list of free AI services, still in development. The public feed is not running yet.
 
 Plans: [docs/PLAN.md](docs/PLAN.md) (in Russian).
 
@@ -124,7 +124,7 @@ Plans: [docs/PLAN.md](docs/PLAN.md) (in Russian).
 
 1. Take the latest `.iso` from [Releases](../../releases). If there is none, build it yourself as shown below.
 2. Create a virtual machine: type Arch Linux (64-bit), 4 GB of RAM or more, 2 processors or more, a disk of at least 25 GB, network and sound on. We test on QEMU, which [virt-manager](https://virt-manager.org) uses. We have not tried [VirtualBox](https://www.virtualbox.org/wiki/Downloads) yet.
-3. Boot the image and type `tropo-install`. The installer is in Russian. It asks for the disk, a user name, a password twice, a computer name, a time zone, whether to install KDE Plasma, and whether Tropo may repair things on its own. Answer the last two with `y` or `n`. Nothing is written until you type the disk name again to confirm. Then it downloads about 2 GB.
+3. Boot the image and type `tropo-install`. The installer is in Russian. It asks for the disk, a user name, a password twice, a computer name, a time zone, whether to install KDE Plasma, and whether Tropo may repair things on its own. Answer the last two with `y` or `n`. Nothing is written until you type the disk name again to confirm. Then it downloads about 2 GB with the desktop. If the internet stays down for 10 minutes, run `tropo-install` again: it keeps what it has downloaded.
 4. Detach the image, reboot and log in. A welcome window opens. Without a desktop, type `tropo`.
 5. Ask for something: type `install vlc` in the Tropo window, enter your password and press "Делай" ("do it").
 
