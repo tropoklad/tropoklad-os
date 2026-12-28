@@ -677,7 +677,7 @@ def _pacman(*args) -> Result:
     done = sh("pacman", args[0], "--noconfirm", *args[1:], timeout=1800 if args[0] == "-S" else 7200, env=QUIET)
     if not done.ok:
         return Result(False, upgrade.explain(done.out))
-    report = upgrade.hook_failures(done.out, upgrade.hook_log_end(log_start))
+    report = upgrade.hook_failures(done.out, upgrade.hook_log_end(log_start), verify_dkms=True)
     return Result(not report.fatal, report.warning, report.reboot_safe)
 
 

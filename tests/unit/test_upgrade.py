@@ -446,6 +446,99 @@ class Upgrade(unittest.TestCase):
         self.assertNotIn('Перезагрузи компьютер', done.text)
         self.snap.revert.assert_not_called()
 
+    def test_arch_dkms_zero_exit_and_status(self):
+        from tropo import actions, journal, upgrade
+        from tropo.base import Done
+
+        kern = '7.3.11-arch1-2'
+        install = f'==> dkms install --no-depmod tropo-fixture/1.0 -k {kern}'
+        broken = f"==> WARNING: `dkms install --no-depmod tropo-fixture/1.0 -k {kern}' exited 10"
+        missing = f'==> ERROR: Missing {kern} kernel headers for module tropo-fixture/1.0.'
+        depends = f'==> ERROR: Missing dependencies to install module tropo-fixture/1.0 for kernel {kern}.'
+        status = f'tropo-fixture/1.0, {kern}, x86_64: '
+        for child, actual, safe in (
+            ([install, f'Error! Bad return status for module build on kernel: {kern}', broken], Done(0, ''), False),
+            ([missing], Done(0, ''), False), ([depends], Done(0, ''), False),
+            ([install], Done(0, status + 'built'), False),
+            ([install], Done(0, status.replace(kern, '7.3.6-arch1-1') + 'installed'), False),
+            ([install], Done(0, status.replace('1.0', '1.1') + 'installed'), False),
+            ([install], Done(0, status.replace('x86_64', 'aarch64') + 'installed'), False),
+            ([install], Done(0, status + 'installed (WARNING! Diff between built and installed module!)'), False),
+            ([install], Done(124, ''), False), ([install], Done(0, status + 'installed'), True),
+        ):
+            with self.subTest(child=child, actual=actual):
+                raw, log = self._hook_fixture([
+                    ('70-dkms-install.hook', 'Install DKMS modules', child, False),
+                ])
+                self.pac.return_value = actual
+                self.pac.reset_mock()
+                result = upgrade.hook_failures(raw, log, verify_dkms=True)
+                self.pac.assert_called_once_with('dkms', 'status', timeout=30, errors=False)
+                self.assertEqual(result.reboot_safe, safe)
+                self.assertFalse(result.fatal)
+                if safe:
+                    self.assertEqual(result, upgrade.HookReport(False))
+                else:
+                    for part in ('tropo-fixture/1.0', kern, 'Не перезагружай компьютер', 'tropo undo'):
+                        self.assertIn(part, result.warning)
+        # Архивный DKMS сообщает о сбое, хотя pacman и настоящий hook вернули 0.
+        raw, log = self._hook_fixture([
+            ('70-dkms-install.hook', 'Install DKMS modules', [install, broken], False),
+        ])
+        self.pac.return_value = Done(0, '')
+        with (patch.object(actions, 'sh', side_effect=[Done(0, ''), Done(0, raw)]),
+              patch.object(upgrade, 'hook_log_end', return_value=log),
+              patch.object(upgrade, 'modules', side_effect=[True, False])):
+            done = self.apply()
+        self.assertTrue(done.ok)
+        self.assertEqual(journal.get(done.id)['status'], 'done')
+        self.assertIn('Не перезагружай компьютер', done.text)
+        self.assertIn('tropo undo', done.text)
+        self.assertNotIn('Перезагрузи компьютер', done.text)
+        self.snap.revert.assert_not_called()
+
+    def test_dkms_status_checks_all_attempted_pairs_not_fake_hook(self):
+        from tropo import upgrade
+        from tropo.base import Done
+
+        kern = '7.3.11-arch1-2'
+        raw, log = self._hook_fixture([
+            ('69-other.hook', 'Not DKMS', [f"==> WARNING: `dkms install --no-depmod fake/1 -k {kern}' exited 10"], False),
+            ('70-dkms-install.hook', 'Install DKMS modules',
+             [f'==> dkms install --no-depmod good/1 -k {kern}', f'==> dkms install --no-depmod bad/1 -k {kern}'], False),
+        ])
+        self.pac.return_value = Done(0, f'good/1, {kern}, x86_64: installed')
+        result = upgrade.hook_failures(raw, log, verify_dkms=True)
+        self.assertFalse(result.reboot_safe)
+        self.assertIn('bad/1', result.warning)
+        self.assertNotIn('good/1', result.warning)
+        self.assertNotIn('fake/1', result.warning)
+        self.pac.reset_mock()
+        raw, log = self._hook_fixture([('70-dkms-install.hook', 'Install DKMS modules', [], False)])
+        self.assertEqual(upgrade.hook_failures(raw, log, verify_dkms=True), upgrade.HookReport(False))
+        self.pac.assert_not_called()  # например BUILD_EXCLUSIVE_KERNEL исключил все модули
+
+    def test_progress_carriage_returns_do_not_force_rollback(self):
+        from tropo import upgrade
+
+        # libalpm пишет одну строку с CR; subprocess.run(..., encoding=...) превращает CR в LF.
+        raw, log = self._hook_fixture([
+            ('69-progress.hook', 'Progress', ['\r50%\r100%'], False),
+            ('80-ca-certificates.hook', 'Rebuilding certificate stores', [], True),
+        ])
+        raw = raw.replace('\r', '\n')
+        report = upgrade.hook_failures(raw, log)
+        self.assertFalse(report.fatal)
+        self.assertIn('Rebuilding certificate stores', report.warning)
+        self.assertNotIn('Не удалось сверить', report.warning)
+        # CR не превращает вывод ребёнка в поддельную ошибку pacman.
+        raw, log = self._hook_fixture([
+            ('69-progress.hook', 'Progress',
+             ['\r(2/2) Updating linux initcpios...\rerror: command failed to execute correctly'], False),
+            ('90-mkinitcpio-install.hook', 'Updating linux initcpios', [], False),
+        ])
+        self.assertEqual(upgrade.hook_failures(raw.replace('\r', '\n'), log), upgrade.HookReport(False))
+
     def test_fake_header_and_error_in_child_are_data(self):
         from tropo import upgrade
 

@@ -239,6 +239,15 @@ _HOOK_ERROR = re.compile(r'^(?:error:\s*)?(?:command failed to execute correctly
 _BOOT_HOOK = re.compile(r'\b(?:initcpios?|mkinitcpio|initramfs|boot[ -]?loader|grub(?:-mkconfig|-install)?|'
                         r'systemd-boot|bootctl|dracut)\b', re.I)
 _DKMS_HOOK = re.compile(r'\bdkms\b', re.I)
+_DKMS_INSTALL = '70-dkms-install.hook'  # имя из пакета dkms Arch, а не произвольное описание шага
+_DKMS_COMPONENT = r'[A-Za-z0-9][A-Za-z0-9_.+~-]*'
+_DKMS_PAIR = rf'({_DKMS_COMPONENT})/({_DKMS_COMPONENT})'
+_DKMS_COMMAND = re.compile(rf'^==> dkms install --no-depmod {_DKMS_PAIR} -k ({_DKMS_COMPONENT})$')
+_DKMS_EXIT = re.compile(rf"^==> WARNING: `dkms install --no-depmod {_DKMS_PAIR} -k ({_DKMS_COMPONENT})' exited ([1-9]\d*)$")
+_DKMS_MISSING = re.compile(rf'^==> ERROR: Missing ({_DKMS_COMPONENT}) kernel (?:headers|modules tree) for module {_DKMS_PAIR}\.$')
+_DKMS_DEPENDENCY = re.compile(rf'^==> ERROR: Missing dependencies to install module {_DKMS_PAIR}'
+                              rf' for kernel ({_DKMS_COMPONENT})\.$')
+_DKMS_STATUS = re.compile(rf'^{_DKMS_PAIR}, ({_DKMS_COMPONENT}), ({_DKMS_COMPONENT}): installed(?: \(original_module exists\))?$')
 _MODULE_HOOK = re.compile(r'\b(?:kernel modules|modules of the kernel|depmod)\b', re.I)
 _LOG_RECORD = re.compile(r'^\[[^\]\n]+\] \[(PACMAN|ALPM|ALPM-SCRIPTLET)\] (.*)$')
 _LOG_HOOK = re.compile(r"running '([^'\n]+\.hook)'\.\.\.$")
@@ -306,7 +315,9 @@ def _hook_records(log):
                 active = (match[1], [])
                 groups[phase].append(active)
         elif actor == 'ALPM-SCRIPTLET' and active is not None:
-            active[1].append(_hook_line(line))
+            # subprocess в base.sh преобразует CRLF и одиночный CR в LF, а libalpm
+            # сохраняет CR в одной записи. Сопоставляем именно те же строки в том же порядке.
+            active[1].extend(_hook_line(part) for part in line.removesuffix('\r').split('\r'))
     return groups if commands == 1 else None
 
 
@@ -321,7 +332,7 @@ def _failed_hooks(output, log):
     """
     if (groups := _hook_records(log)) is None:
         return None
-    lines = [_hook_line(line) for line in output.split('\n')]
+    lines = [_hook_line(line) for line in output.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
     cursor = 0
     failed = []
     accounted = 0
@@ -358,13 +369,60 @@ def _failed_hooks(output, log):
                     errors.append(lines[cursor])
                     accounted += 1
                 cursor += 1
-            if errors:
+            # Даже когда настоящий hook DKMS возвращает 0, вывод и итог сборки надо проверить.
+            if errors or name == _DKMS_INSTALL:
                 failed.append((name, title, scriptlet, errors))
     # Нет записей о hook, но сообщение есть: не доверять номеру из терминала.
     if accounted != sum(bool(_HOOK_ERROR.match(line)) for line in lines) or seen_markers != sum(
             line in markers for line in lines):
         return None
     return failed
+
+
+def _dkms_attempts(scriptlet):
+    """Пары модуль/версия/ядро, которые Arch hook действительно пытался установить.
+
+    hook.sh из dkms 3.5.2 намеренно возвращает 0, печатает команду, её код и
+    ошибки отсутствия заголовков/дерева/зависимостей. Не читаем вывод других hook.
+    """
+    pairs, errors = [], {}
+    for line in scriptlet:
+        pair = None
+        if match := _DKMS_COMMAND.fullmatch(line):
+            pair = match.groups()
+        elif match := _DKMS_EXIT.fullmatch(line):
+            pair = match.groups()[:3]
+            errors[pair] = line
+        elif match := _DKMS_MISSING.fullmatch(line):
+            kernel, module, version = match.groups()
+            pair = (module, version, kernel)
+            errors[pair] = line
+        elif match := _DKMS_DEPENDENCY.fullmatch(line):
+            pair = match.groups()
+            errors[pair] = line
+        if pair and pair not in pairs:
+            pairs.append(pair)
+    return pairs, errors
+
+
+def _dkms_problems(scriptlet, verify):
+    pairs, errors = _dkms_attempts(scriptlet)
+    if verify and pairs:
+        # Только чтение, один вызов на весь hook. Проверяем installed, не просто built/added.
+        # Не строим команды из вывода программы и не требуем сборки исключённых BUILD_EXCLUSIVE_KERNEL.
+        try:
+            status = sh('dkms', 'status', timeout=30, errors=False)
+        except OSError:
+            status = None
+        installed = set()
+        if status and status.ok:
+            installed = {m.groups()[:3] for line in status.out.splitlines()
+                         if (m := _DKMS_STATUS.fullmatch(_hook_line(line))) and m[4] == os.uname().machine}
+        for pair in pairs:
+            if pair not in installed and pair not in errors:
+                errors[pair] = ('dkms status: модуль не установлен для этого ядра' if status and status.ok
+                                else 'Не удалось проверить результат через dkms status')
+    return errors
 
 
 @dataclass(frozen=True)
@@ -374,18 +432,33 @@ class HookReport:
     reboot_safe: bool = True
 
 
-def hook_failures(output, log=''):
+def hook_failures(output, log='', *, verify_dkms=False):
     """Код pacman 0 не значит, что каждый шаг настройки прошёл."""
     if (failed := _failed_hooks(output, log)) is None:
-        if any(_HOOK_ERROR.match(_hook_line(line)) for line in output.split('\n')):
+        if any(_HOOK_ERROR.match(_hook_line(line)) for line in output.splitlines()):
             return HookReport(True, 'Не удалось определить, какой шаг настройки отказал: журнал pacman не совпал с выводом. '
                                     'Не перезагружай компьютер: безопасный результат обновления не подтверждён.', False)
+        # При несверенном DKMS-выводе не называем его доказанной ошибкой конкретного модуля,
+        # но и не советуем загрузить ядро с неподтверждённым драйвером.
+        groups = _hook_records(log)
+        if ((groups and any(name == _DKMS_INSTALL for name, _ in groups['post']))
+                or any(_DKMS_EXIT.fullmatch(_hook_line(line)) or _DKMS_MISSING.fullmatch(_hook_line(line))
+                       or _DKMS_DEPENDENCY.fullmatch(_hook_line(line)) for line in output.splitlines())):
+            return HookReport(False, 'Не удалось сверить шаги DKMS с журналом pacman. Не перезагружай компьютер: '
+                              'проверь dkms status или отмени изменение через tropo undo.', False)
         return HookReport(False, 'Не удалось сверить шаги настройки с журналом pacman. Проверь, всё ли работает.')
     if not failed:
         return HookReport(False)
     steps, reasons, dkms_modules, dkms_kernels = [], [], [], []
     boot, modules, dkms = False, False, False
     for name, title, scriptlet, errors in failed:
+        problems = _dkms_problems(scriptlet, verify_dkms) if name == _DKMS_INSTALL else {}
+        if not errors and not problems:
+            continue
+        for (module, version, kernel), reason in problems.items():
+            dkms_modules.append(f'{module}/{version}')
+            dkms_kernels.append(kernel)
+            reasons.append(f'{module}/{version}, {kernel}: {reason}'[:240])
         identity = f'{name} {title}'
         steps.append(title or name)
         critical = bool(_BOOT_HOOK.search(identity))
@@ -398,15 +471,17 @@ def hook_failures(output, log=''):
             for line in scriptlet:
                 if re.search(r'\b(?:error|failed|not found|cannot)\b', line, re.I) and line[:240] not in reasons:
                     reasons.append(line[:240])
-                if (is_dkms and (match := re.search(
+                if (is_dkms and not problems and (match := re.search(
                         r'(?:dkms\s+install\s+(?:--[\w-]+\s+)*|/var/lib/dkms/)([\w.+-]+)[/ ]', line))
                         and match[1] not in dkms_modules):
                     dkms_modules.append(match[1])
-                if (is_dkms and (match := re.search(r'(?:\s-k\s+|\bkernel(?: version)?[: ]\s*)([0-9][\w.+-]*)',
+                if (is_dkms and not problems and (match := re.search(r'(?:\s-k\s+|\bkernel(?: version)?[: ]\s*)([0-9][\w.+-]*)',
                                                    line, re.I)) and match[1] not in dkms_kernels):
                     dkms_kernels.append(match[1])
             if len(reasons) == count:
                 reasons.extend(errors[:1])
+    if not steps:
+        return HookReport(False)
     details = 'Не завершились шаги настройки: ' + '; '.join(dict.fromkeys(steps)) + '.'
     if reasons:
         details += ' Причина: ' + '; '.join(reasons[:3])
@@ -418,9 +493,10 @@ def hook_failures(output, log=''):
                           'загрузочные настройки. '
                           'Повтори обновление после исправления.', False)
     if dkms:
-        names = ', '.join(dkms_modules) or 'не указан в выводе'
-        kernels = ', '.join(dkms_kernels) or 'не указано в выводе'
-        return HookReport(False, details + f' Не собрался модуль DKMS ({names}), ядро: {kernels}. Не перезагружай компьютер: '
+        names = ', '.join(dict.fromkeys(dkms_modules)) or 'не указан в выводе'
+        kernels = ', '.join(dict.fromkeys(dkms_kernels)) or 'не указано в выводе'
+        return HookReport(False, details + f' Не подтверждена установка модуля DKMS ({names}), ядро: {kernels}. '
+                          'Не перезагружай компьютер: '
                           'может пропасть драйвер. Проверь совместимость модуля с ядром или отмени изменение через tropo undo.',
                           False)
     if modules:
