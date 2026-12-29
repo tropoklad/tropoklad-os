@@ -1,0 +1,44 @@
+name: Exam hosted baseline
+# No assistant; review and merge all four exam components before dispatching.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exam-hosted-baseline
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare, check and restore without an assistant
+        timeout-minutes: 25
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          windows/tests/ekzamen/hosted-baseline.ps1 -TestMachine
+      - name: Publish 30-case baseline table
+        if: always()
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          windows/tests/ekzamen/hosted-baseline.ps1 -TestMachine -ReportOnly
+      - name: Upload sanitized baseline records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exam-hosted-baseline
+          path: |
+            ${{ runner.temp }}/tropo-exam-hosted-report/C??-row.json
+            ${{ runner.temp }}/tropo-exam-hosted-report/C??-prepare.json
+            ${{ runner.temp }}/tropo-exam-hosted-report/C??-check.json
+            ${{ runner.temp }}/tropo-exam-hosted-report/C??-restore.json
+          if-no-files-found: warn
+          retention-days: 7
