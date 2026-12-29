@@ -42,9 +42,70 @@ class Live(unittest.TestCase):
 
     def test_one_lost_connection_is_not_offline(self):
         self.enterContext(patch.object(live.time, "sleep"))
-        for answers, status in (([None, "HTTP/2 200"], live.OK), ([None] * 3, live.BAD)):
-            self.run_mock.side_effect = answers
-            self.assertEqual(live.internet()[0], status)
+        self.run_mock.side_effect = [None, "HTTP/2 200"]
+        self.assertEqual(live.internet(), (live.OK, "сервер установки доступен"))
+        self.assertEqual([c.args[0] for c in self.run_mock.call_args_list], ["curl", "curl"])
+
+    def internet_case(self, links, route4=(), route6=(), stations=""):
+        self.run_mock.reset_mock()
+        def fake(*args, **_):
+            if args[0] == "curl":
+                self.assertEqual(args, ("curl", "-qfsIL", "-m", "6", live.MIRROR))
+                return None
+            if args == ("ip", "-j", "address", "show"):
+                return json.dumps(links) if links is not None else None
+            if args == ("ip", "-4", "-j", "route", "show", "default"):
+                return json.dumps(route4) if route4 is not None else None
+            if args == ("ip", "-6", "-j", "route", "show", "default"):
+                return json.dumps(route6) if route6 is not None else None
+            if args == ("iwctl", "station", "list"):
+                return stations
+            raise AssertionError(args)
+        self.run_mock.side_effect = fake
+        with patch.object(live.time, "sleep"), self.assert_no_write():
+            status, text = live.internet()
+        self.assertEqual(status, live.BAD)  # Сервер действительно не ответил.
+        self.assertEqual(sum(call.args[0] == "curl" for call in self.run_mock.call_args_list), 3)
+        return text
+
+    @staticmethod
+    def link(name="wlan0", up=True, family="inet", *, tentative=False):
+        return {"ifname": name, "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"] if up else
+                ["NO-CARRIER", "BROADCAST", "MULTICAST", "UP"],
+                "operstate": "UP" if up else "DOWN",
+                "addr_info": [{"family": family, "local": "192.0.2.2" if family == "inet" else "2001:db8::2",
+                               "scope": "global", "tentative": tentative}] if family else []}
+
+    def test_internet_connected_and_route_no_server(self):
+        for name, family in (("wlan0", "inet"), ("eth0", "inet"), ("eth0", "inet6")):
+            with self.subTest(name=name, family=family):
+                route = [{"dst": "default", "dev": name, "flags": []}]
+                text = self.internet_case([self.link(name, family=family)],
+                                          route if family == "inet" else [], route if family == "inet6" else [])
+                self.assertIn("Сеть подключена, но до сервера установки нет связи", text)
+                self.assertNotIn("выбери Wi-Fi", text)
+                self.assertNotIn(name, text)
+
+    def test_internet_connected_no_address_or_route(self):
+        for link in (self.link(family=None), self.link(family="inet6", tentative=True)):
+            self.assertIn("Роутер не дал адрес", self.internet_case([link]))
+        route = [{"dst": "default", "dev": "eth9", "flags": []}]
+        self.assertIn("Адрес есть, но роутер не указал путь",
+                      self.internet_case([self.link()], route))
+        self.assertIn("Адрес есть, но роутер не указал путь", self.internet_case([self.link()]))
+
+    def test_internet_disconnected_or_uncertain(self):
+        self.assertIn("выбери Wi-Fi", self.internet_case([self.link(up=False, family=None)],
+                                                         stations=" wlan0 disconnected no"))
+        for links, stations in ((None, ""), (["bad JSON shape"], ""),
+                                ([self.link(up=False, family=None)], None),
+                                ([self.link(up=False, family=None)], " wlan0 connected no"),
+                                ([self.link(up=False, family=None)], " wlan0 connecting no")):
+            self.assertIn("не удалось проверить состояние сети", self.internet_case(links, stations=stations))
+        for routes in (None, [{}], [{"dst": "default", "nexthops": []}]):
+            self.assertIn("не удалось проверить состояние сети", self.internet_case([self.link()], route4=routes))
+        self.assertIn("не указал путь", self.internet_case([self.link()],
+                      route4=[{"dst": "default", "dev": "wlan0", "flags": ["linkdown"]}]))
 
     def assert_no_write(self):
         return patch.object(Path, "write_text", side_effect=AssertionError)

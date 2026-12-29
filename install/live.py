@@ -172,7 +172,59 @@ def internet():
             time.sleep(1)
         if run("curl", "-qfsIL", "-m", "6", MIRROR) is not None:
             return OK, "сервер установки доступен"
-    return BAD, "нет связи с сервером установки: подключи кабель или выбери Wi-Fi в tropo-install"
+    # Успешный curl достаточен, а неуспешный не доказывает, что нужно
+    # заново выбирать Wi-Fi. Смотрим только локальное состояние ядра.
+    unclear = BAD, "нет связи с сервером установки: не удалось проверить состояние сети. Попробуй ещё раз."
+    try:
+        links = json.loads(run("ip", "-j", "address", "show", timeout=2))
+        if not isinstance(links, list) or not links:
+            return unclear
+        connected = {}
+        uncertain = False
+        for link in links:
+            name, flags, state = link["ifname"], link["flags"], link["operstate"]
+            if not isinstance(name, str) or not isinstance(flags, list) or not isinstance(state, str):
+                return unclear
+            if "LOOPBACK" in flags:
+                continue
+            if ("UP" in flags and "LOWER_UP" in flags and "NO-CARRIER" not in flags
+                    and state in ("UP", "UNKNOWN")):
+                connected[name] = {info["family"] for info in link["addr_info"]
+                                   if info.get("scope") == "global" and not info.get("tentative")
+                                   and not info.get("dadfailed")
+                                   and info.get("family") in ("inet", "inet6")}
+            elif "UP" in flags and state not in ("DOWN", "LOWERLAYERDOWN") and "NO-CARRIER" not in flags:
+                uncertain = True
+        if not connected:
+            # iwd может уже подтвердить связь с точкой, когда ядро ещё
+            # не успело показать готовый интерфейс. Не выдаём ложный совет.
+            devices = stations()
+            if devices is None or any(state != "disconnected" for _, state in devices) or uncertain:
+                return unclear
+            return BAD, "нет связи с сервером установки: подключи кабель или выбери Wi-Fi в tropo-install"
+        if not any(connected.values()):
+            if uncertain:
+                return unclear
+            return BAD, "Роутер не дал адрес. Подожди или подключи кабель."
+        for family, kind in (("-4", "inet"), ("-6", "inet6")):
+            routes = json.loads(run("ip", family, "-j", "route", "show", "default", timeout=2))
+            if not isinstance(routes, list):
+                return unclear
+            for row in routes:
+                if row.get("dst") != "default":
+                    return unclear
+                if row.get("type") in ("blackhole", "unreachable", "prohibit", "throw"):
+                    continue
+                if not isinstance(row.get("dev"), str) or not isinstance(row.get("flags", []), list):
+                    uncertain = True       # например, непроверенный multipath
+                    continue
+                if row["dev"] in connected and kind in connected[row["dev"]] and "linkdown" not in row.get("flags", []):
+                    return BAD, "Сеть подключена, но до сервера установки нет связи. Проверь интернет или подключи кабель."
+        if uncertain:
+            return unclear
+        return BAD, "Адрес есть, но роутер не указал путь в интернет. Подожди или подключи кабель."
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return unclear
 
 
 def check(installing=False):
