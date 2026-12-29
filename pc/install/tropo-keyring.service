@@ -1,0 +1,13 @@
+[Unit]
+Description=Тропоклад • ключи для установки пакетов Arch
+ConditionPathExists=!/var/lib/tropoklad/keyring-ready
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pacman-key --init
+ExecStart=/usr/bin/pacman-key --populate archlinux
+ExecStart=/usr/bin/touch /var/lib/tropoklad/keyring-ready
+StateDirectory=tropoklad
+TimeoutStartSec=180
+[Install]
+WantedBy=multi-user.target

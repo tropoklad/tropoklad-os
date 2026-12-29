@@ -1,0 +1,5 @@
+#!/usr/bin/python3 -I
+import sys
+sys.path.insert(0,"/usr/lib/tropoklad/install")
+import installer
+raise SystemExit(installer.entry())

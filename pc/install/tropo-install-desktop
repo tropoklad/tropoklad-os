@@ -1,0 +1,13 @@
+#!/bin/bash
+set -eu
+if ! mountpoint -q /run/archiso/airootfs;then
+  echo 'Установщик запускается с флешки.'
+  exit 2
+fi
+echo 'ТРОПОКЛАД OS   /   УСТАНОВКА'
+echo 'Пароль нужен для доступа к разметке диска.'
+if LC_ALL=C chage -l "$USER" |grep -q 'password must be changed';then
+  echo 'Задайте временный пароль этого Live-сеанса. На диск он не переносится.'
+  passwd
+fi
+exec sudo /usr/bin/tropo-install --graphical
