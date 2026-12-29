@@ -17,7 +17,7 @@
     <EmbeddedResource Include="../../terminal/malysh/spravka_frazy.json" LogicalName="spravka_frazy.json" />
     <EmbeddedResource Include="../../terminal/../../src/tropo/malysh/spravka_slova.json" LogicalName="spravka_slova.json" />
     <EmbeddedResource Include="../../terminal/../../src/desktop/pet/*.png" LogicalName="pet.%(Filename)%(Extension)" />
-    <Reference Include="Accessibility;System.Drawing;System.Management;System.Security;System.ServiceProcess;System.Web.Extensions;System.Windows.Forms;UIAutomationClient;UIAutomationTypes;WindowsBase" />
+    <Reference Include="Accessibility;System.Drawing;System.IO.Compression;System.Management;System.Security;System.ServiceProcess;System.Web.Extensions;System.Windows.Forms;UIAutomationClient;UIAutomationTypes;WindowsBase" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <ProjectReference Include="../Poligon/Poligon.csproj" />
   </ItemGroup>
