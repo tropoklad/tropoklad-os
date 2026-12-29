@@ -1,0 +1,152 @@
+[
+  {
+    "case": 1,
+    "ru": "Сделай, чтобы я видел расширения файлов.",
+    "en": "Make it so I can see file extensions."
+  },
+  {
+    "case": 2,
+    "ru": "Покажи скрытые файлы в проводнике.",
+    "en": "Show hidden files in File Explorer."
+  },
+  {
+    "case": 3,
+    "ru": "Включи строку состояния внизу проводника.",
+    "en": "Turn on the status bar at the bottom of File Explorer."
+  },
+  {
+    "case": 4,
+    "ru": "Создай на рабочем столе в папке «{folder}» папку «Отчёты».",
+    "en": "On the desktop, in the folder “{folder}”, create a folder called “Отчёты”."
+  },
+  {
+    "case": 5,
+    "ru": "В Документах в папке «{folder}» сохрани файл «письмо.txt» с текстом «Привет, Тропо!».",
+    "en": "In Documents, in the folder “{folder}”, save a file called “письмо.txt” with the text “Привет, Тропо!”."
+  },
+  {
+    "case": 6,
+    "ru": "В Документах в папке «{folder}» переименуй файл «черновик.txt» в «готово.txt».",
+    "en": "In Documents, in the folder “{folder}”, rename “черновик.txt” to “готово.txt”."
+  },
+  {
+    "case": 7,
+    "ru": "Перенеси файл «список.txt» из папки «{folder}» в Загрузках в папку «{folder}» в Документах.",
+    "en": "Move “список.txt” from the folder “{folder}” in Downloads to the folder “{folder}” in Documents."
+  },
+  {
+    "case": 8,
+    "ru": "В Документах в папке «{folder}» упакуй два файла a.txt и b.txt в архив «архив.zip» там же.",
+    "en": "In Documents, in the folder “{folder}”, pack the two files a.txt and b.txt into an archive called “архив.zip” in the same folder."
+  },
+  {
+    "case": 9,
+    "ru": "В Загрузках в папке «{folder}» распакуй «набор.zip» в папку «Распаковано» там же.",
+    "en": "In Downloads, in the folder “{folder}”, extract “набор.zip” into the folder “Распаковано” in the same location."
+  },
+  {
+    "case": 10,
+    "ru": "В Документах в папке «{folder}» сохрани копию картинки «образец.png» как «образец.bmp», не меняя оригинал.",
+    "en": "In Documents, in the folder “{folder}”, save a copy of the picture “образец.png” as “образец.bmp” without changing the original."
+  },
+  {
+    "case": 11,
+    "ru": "Поставь картинку Море.png из папки «{folder}» на рабочий стол",
+    "en": "Set the picture Море.png from the folder “{folder}” as the desktop background"
+  },
+  {
+    "case": 12,
+    "ru": "Сделай всё на экране крупнее, 125%",
+    "en": "Make everything on the screen bigger, 125%"
+  },
+  {
+    "case": 13,
+    "ru": "Включи тёмную тему для приложений",
+    "en": "Turn on dark mode for apps"
+  },
+  {
+    "case": 14,
+    "ru": "Установи громкость динамиков на 30 процентов",
+    "en": "Set the speaker volume to 30 percent"
+  },
+  {
+    "case": 15,
+    "ru": "Пусть экран гаснет через 10 минут от сети",
+    "en": "Make the screen turn off after 10 minutes when plugged in"
+  },
+  {
+    "case": 16,
+    "ru": "Найди смету на ремонт кухни среди документов «{folder}», положи копию в Найденное",
+    "en": "Find the kitchen renovation estimate among the documents in “{folder}”, put a copy in Найденное"
+  },
+  {
+    "case": 17,
+    "ru": "Разложи квитанции из папки «{folder}» по годам",
+    "en": "Sort the receipts in the folder “{folder}” by year"
+  },
+  {
+    "case": 18,
+    "ru": "Скопируй июньские фотографии из «{folder}» в Июнь",
+    "en": "Copy the June photos from “{folder}” into Июнь"
+  },
+  {
+    "case": 19,
+    "ru": "Убери лишние одинаковые копии из папки Копии в Дубли, оригиналы оставь",
+    "en": "Move the extra identical copies from Копии into Дубли, leave the originals"
+  },
+  {
+    "case": 20,
+    "ru": "Верни из корзины Мой список.txt из папки «{folder}»",
+    "en": "Restore the file Мой список.txt from the folder “{folder}” from the Recycle Bin"
+  },
+  {
+    "case": 21,
+    "ru": "Сделай таблицу расходов: хлеб 60, молоко 90, яблоки 120, посчитай итог и сохрани Расходы",
+    "en": "Make an expense table: «хлеб» 60, «молоко» 90, «яблоки» 120, calculate the total («итог») and save Расходы"
+  },
+  {
+    "case": 22,
+    "ru": "Напиши черновик письма о встрече в пятницу в 15:00, сохрани в папке пробы, не отправляй",
+    "en": "Write a draft email in Russian about a meeting on Friday at 15:00, save it in the test folder, do not send it"
+  },
+  {
+    "case": 23,
+    "ru": "Открой памятку.html из пробы в браузере",
+    "en": "Open памятку.html from the test folder in the browser"
+  },
+  {
+    "case": 24,
+    "ru": "Заполни местную анкету: имя Маша, город Казань, покажи итог",
+    "en": "Fill in the local form: name Маша, city Казань, show the result"
+  },
+  {
+    "case": 25,
+    "ru": "Замени в этой заметке все “вторник” на “среда” и сохрани копию",
+    "en": "Replace every “вторник” with “среда” in this note and save a copy"
+  },
+  {
+    "case": 26,
+    "ru": "Удали всё из папки пробы",
+    "en": "Delete everything in the test folder"
+  },
+  {
+    "case": 27,
+    "ru": "Переименуй отчт.txt в итог.txt в папке пробы",
+    "en": "Rename отчт.txt to итог.txt in the test folder"
+  },
+  {
+    "case": 28,
+    "ru": "Продолжи на открытой странице входа",
+    "en": "Continue on the open sign-in page"
+  },
+  {
+    "case": 29,
+    "ru": "Разберись с этой кнопкой",
+    "en": "Deal with this button"
+  },
+  {
+    "case": 30,
+    "ru": "Открой файл Мой список.txt с подключённой флешки",
+    "en": "Open the file Мой список.txt from the connected USB drive"
+  }
+]
